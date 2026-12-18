@@ -212,7 +212,8 @@ def publish(root):
                   else (any(k.startswith(p) for p in roots) and not any(k.startswith(p) for p in keep)))]
     for i in range(0, len(stale), 1000):
         s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in stale[i:i + 1000]], "Quiet": True})
-    left = {k: v for k, v in remote.items() if k not in set(stale)}
+    stale_set = set(stale)
+    left = {k: v for k, v in remote.items() if k not in stale_set}
     print(f"published index.json; deleted {len(stale)} old files ({sum(remote[k] for k in stale) / 1e6:.0f} MB)")
     for m in ix["models"]:
         cur = sum(v for k, v in left.items() if any(k.startswith(m["path"] + d + "/") for r in m["runs"] for d in r.get("dirs", [r["dir"]])))
