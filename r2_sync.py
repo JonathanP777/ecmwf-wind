@@ -180,15 +180,36 @@ def publish(root):
     else:
         raise SystemExit("could not publish index.json: too many colliding writes")
     # only delete rolled-off folders of the models this job published.
-    # ens/members/ in-progress builds are not in the index yet, so they are never generic-GC'd;
-    # we only delete a previous complete member run after a newer one is published.
+    # ens/members/ in-progress builds are not in the index yet, so when ENS publishes we keep
+    # the active member run and any build for the newest ENS run (or newer), and clean up
+    # older abandoned or retired member folders so partial runs never pile up in R2.
     keep = run_prefixes(ix) | run_prefixes(prev)
     roots = model_roots((ix, prev, local), keys)
     retired_members = member_prefixes(prev) - member_prefixes(ix)
+    ens_m = next((m for m in ix.get("models", []) if m.get("key") == "ens"), None)
+    active_mem_id = (ens_m.get("members") or {}).get("id") if ens_m else None
+    newest_ens_id = ens_m["runs"][0]["id"] if ens_m and ens_m.get("runs") else active_mem_id
+
+    def is_stale_member(k):
+        if "ens" not in keys:
+            return False
+        if any(k.startswith(p) for p in retired_members):
+            return True
+        parts = k.split("/")
+        if len(parts) < 3 or not (len(parts[2]) == 10 and parts[2].isdigit()):
+            return False
+        rid = parts[2]
+        if active_mem_id and rid == active_mem_id:
+            return False
+        if newest_ens_id and rid < newest_ens_id:
+            return True
+        if active_mem_id and rid < active_mem_id:
+            return True
+        return False
+
     stale = [k for k in remote if k != "index.json"
-             and not (k.startswith("ens/members/") and not any(k.startswith(p) for p in retired_members))
-             and ((any(k.startswith(p) for p in roots) and not any(k.startswith(p) for p in keep))
-                  or any(k.startswith(p) for p in retired_members))]
+             and (is_stale_member(k) if k.startswith("ens/members/")
+                  else (any(k.startswith(p) for p in roots) and not any(k.startswith(p) for p in keep)))]
     for i in range(0, len(stale), 1000):
         s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in stale[i:i + 1000]], "Quiet": True})
     left = {k: v for k, v in remote.items() if k not in set(stale)}
@@ -197,6 +218,9 @@ def publish(root):
         cur = sum(v for k, v in left.items() if any(k.startswith(m["path"] + d + "/") for r in m["runs"] for d in r.get("dirs", [r["dir"]])))
         allm = sum(v for k, v in left.items() if k.startswith(m["path"]))
         print(f"  {m['key']}: {len(m['runs'])} runs, {cur / 1e6:.0f} MB in use, {allm / 1e6:.0f} MB stored incl. previous")
+    mem_bytes = sum(v for k, v in left.items() if k.startswith("ens/members/"))
+    if mem_bytes:
+        print(f"  ens/members: {mem_bytes / 1e6:.0f} MB stored")
     print(f"R2 bucket now {sum(left.values()) / 1e9:.2f} GB in {len(left)} files; publish took {time.time() - t0:.0f} s")
 
 if __name__ == "__main__":
