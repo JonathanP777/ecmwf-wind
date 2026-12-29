@@ -1203,7 +1203,7 @@ function updateTimeText(i) {
   $('stepLabel').textContent = '+' + st.hour + 'h';
   $('stepLabel').title = 'Day ' + (st.hour / 24).toFixed(1);
   $('validtime').innerHTML = '<div class="vtMain">' + fmtPacific(st.valid) + '</div><div class="vtSub">Forecast hour <b>+' + st.hour + 'h</b></div>';
-  updateRecCard();
+  drawLegend();
 }
 async function setStep(i) {
   if (switchingRun || !meta || !meta.steps[i]) return;
@@ -1799,6 +1799,7 @@ function drawLegend() {
     $('legendTitle').textContent = 'Precipitation, ' + (per === 'total' ? 'total since run start' : per + ' h total') + ' (' + settings.precipUnit + ')';
   }
   if (window.fitLegendTicks) window.fitLegendTicks();
+  updateRecCard();
 }
 (function barbKey() {
   const b = $('barbKey'), bc = b.getContext('2d');
@@ -1915,6 +1916,7 @@ async function setEnsView(view, keepValid) {
   if (view === 'stats' && (MEMBER_SHADES.includes(settings.shade) && settings.shade !== 'off')) settings.shade = 'mslmin';
   saveSettings();
   syncModelMenus(); hoverUI.sync(); tip.style.display = 'none';
+  drawLegend();
   const id = (view === 'member' && ensMembers()) ? ensMembers().id : ($('runSel').value || MODEL.runs[0].id);
   await openRun(id, keep);
 }
@@ -1965,26 +1967,22 @@ async function setModel(key, keepValid) {
   const id = ((tv !== null && m.runs.find(covers)) || m.runs[0]).id;
   $('runSel').value = id;
   syncModelMenus(); hoverUI.sync(); tip.style.display = 'none';
+  drawLegend();
   await openRun(id, keepValid);
 }
 $('modelSel').onchange = e => setModel(e.target.value, meta ? meta.steps[stepIdx].valid : null);
 
 
 // ---------- recording mode, help popups, keyboard, mobile controls ----------
+// The legend is the single source for the layer name shown in recording mode.
 function layerName() {
-  const mode = effShade();
-  const names = { speed: 'Wind speed', gust: 'Wind gusts', temp: 'Temperature', precip: 'Precipitation', refl: 'Radar (simulated)',
-    msl: 'Sea-level pressure', mslmin: 'Ensemble minimum pressure (MSLP)', mslmean: 'Ensemble mean pressure (MSLP)', mslmax: 'Ensemble maximum pressure (MSLP)', off: 'Wind flow' };
-  let t = names[mode] || '';
-  if (mode === 'precip') { const p = effPeriod(); t += p ? (p === 'total' ? ', total since run start' : ', ' + p + '-hour total') : ''; }
-  if (mode === 'speed' || mode === 'gust') t += ' (' + UNITS[settings.units].name + ')';
-  if (mode === 'temp') t += ' (°' + settings.tempUnit + ')';
-  return t;
+  return effShade() === 'off' ? 'Wind flow' : $('legendTitle').textContent;
 }
 function updateRecCard() {
-  const card = $('recCard'); if (!card || !meta) return;
+  const card = $('recCard'); if (!card || !meta || !MODEL) return;
   const st = meta.steps[stepIdx]; if (!st) return;
   const mi = minfo();
+  $('modelTitle').textContent = mi.title;
   $('rcModel').textContent = isEnsMember() ? 'ECMWF Ensemble · Member ' + memberNum() : mi.title.replace(/ forecast$/, '');
   $('rcLayer').textContent = layerName();
   $('rcTime').textContent = fmtPacific(st.valid);
@@ -2110,6 +2108,7 @@ window._app = { finishPressureIsobars, drawIsobars, map, settings, dark, hoverUI
   get modelName() { return isEnsMember() ? 'ECMWF ENS · member ' + memberNum() : (MODEL ? MODEL.name : 'ECMWF'); },
   get modelKey() { return MODEL ? MODEL.key : 'ifs'; },
   get isoOn() { return isoOn(); },
+  get shadeOff() { return effShade() === 'off'; },
   get dataCredit() { return minfo().credit; } };   // shared with draw.js
 
 // ---------- responsive placement of map overlays ----------

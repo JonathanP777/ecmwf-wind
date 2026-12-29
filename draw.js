@@ -480,7 +480,8 @@ async function renderPNG(withTiles) {
     }
   }
   // caption: model run, valid time, layer
-  const shadeTxt = settings.shade === 'off' ? 'Wind (particles/barbs)' : $('legendTitle').textContent;
+  const shadeOff = window._app ? window._app.shadeOff : settings.shade === 'off';
+  const shadeTxt = shadeOff ? 'Wind (particles/barbs)' : $('legendTitle').textContent;
   const vt = $('validtime'), vtMain = vt.querySelector('.vtMain'), vtSub = vt.querySelector('.vtSub');
   const validText = vtMain && vtSub ? vtMain.textContent + ' · ' + vtSub.textContent : vt.textContent;
   const l1 = window._app.modelName + ' · ' + validText;
