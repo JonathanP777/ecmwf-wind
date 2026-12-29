@@ -507,6 +507,9 @@ function drawBarbs() {
   let count = 0;
   while (lat >= latMin && count < 6000) {
     for (let lon = Math.floor(b.getWest() / stepDeg) * stepDeg; lon <= b.getEast(); lon += stepDeg) {
+      const polar = Math.abs(lat) >= 60 ? 1 / Math.max(0.08, Math.cos(lat * Math.PI / 180)) : 1;
+      const every = Math.max(1, Math.round(polar));
+      if (every > 1 && Math.round(lon / stepDeg) % every !== 0) continue;
       const p = sample(lat, lon); if (!p) continue;
       const pt = map.latLngToContainerPoint([lat, lon]);
       drawBarb(ctx, pt.x, pt.y, p[0], p[1], lat, size); count++;
@@ -651,6 +654,7 @@ function updateTimeText(i) {
   updateRecCard();
 }
 async function setStep(i) {
+  if (switchingRun || !meta || !meta.steps[i]) return;
   const prev = stepIdx;
   stepIdx = i;
   if (i !== prev) prefetchDir = i >= prev ? 1 : -1;
@@ -1180,7 +1184,7 @@ function narrowLegend() { return window.innerWidth <= 760 && !document.body.clas
 function drawLegend() {
   const c = $('legendBar'), ctx = c.getContext('2d'), ticks = $('legendTicks'), W = c.width;
   ctx.clearRect(0, 0, W, c.height); ticks.innerHTML = '';
-  const tick = (x, t) => { const s = document.createElement('span'); s.style.left = (x / W * 100).toFixed(2) + '%'; s.textContent = t; ticks.appendChild(s); };
+  const tick = (x, t) => { const s = document.createElement('span'); s.style.left = (x / W * 100).toFixed(2) + '%'; s.textContent = t; if (x <= W * 0.025) s.className = 'tickStart'; else if (x >= W * 0.975) s.className = 'tickEnd'; ticks.appendChild(s); };
   const mode = effShade();
   $('legend').style.display = mode === 'off' ? 'none' : '';
   const hint = $('legendHint');
@@ -1259,12 +1263,30 @@ function drawLegend() {
 })();
 
 // ---------- models & runs ----------
+let openRunToken = 0, switchingRun = false;
 async function openRun(id, keepValid) {
+  const request = ++openRunToken;
+  switchingRun = true;
+  ++loadToken; ++prefetchGen;
+  abortBackground();
+  field = null; tip.style.display = 'none';
+  redrawStatic(); refreshPins();
+  setLoading(true, 'Loading forecast…');
   if (isEnsMember()) { id = ensMembers().id; $('runSel').value = id; }
   const entry = MODEL.runs.find(r => r.id === id);
   const src = isEnsMember() ? (memberBase() + 'meta.json') : (modelBase() + runDir(id) + '/meta.json');
-  const m = await fetch(src, { cache: 'no-cache' }).then(r => r.json());
+  let m;
+  try { m = await fetch(src, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('failed to load ' + src); return r.json(); }); }
+  catch (e) {
+    if (request !== openRunToken) return;
+    switchingRun = false;
+    setLoading(true, 'Could not load this forecast. Check your connection.');
+    setPlaying(false);
+    return;
+  }
+  if (request !== openRunToken) return;
   meta = m; field = null;
+  switchingRun = false;
   const latest = MODEL.runs[0].id === id;
   let info = 'Model run ' + fmtTime(m.run) + (latest ? ' (latest)' : '') + ' · ' + (m.resLabel || m.res + '°') + ' grid';
   if (isEnsMember()) info += ' · member ' + memberNum() + ' of ' + (m.nMembers || 50);
@@ -1313,7 +1335,7 @@ async function setEnsMember(n) {
   settings.ensMember = Math.min(max, Math.max(1, parseInt(n, 10) || 1));
   saveSettings();
   if ($('ensMember')) $('ensMember').value = settings.ensMember;
-  if (!isEnsMember() || !meta) return;
+  if (!isEnsMember() || !meta || switchingRun) return;
   field = null;
   const latest = MODEL.runs[0] && MODEL.runs[0].id === meta.id;
   $('runinfo').textContent = 'Model run ' + fmtTime(meta.run) + (latest ? ' (latest)' : '') + ' · ' + (meta.resLabel || meta.res + '°') + ' grid · member ' + memberNum() + ' of ' + (meta.nMembers || 50);
@@ -1403,6 +1425,36 @@ function updateRecCard() {
     setTimeout(() => map.invalidateSize(), 30);
   }
   recBtn.onclick = () => setRecording(!document.body.classList.contains('recording'));
+  const recExit = $('recExit');
+  if (recExit) recExit.onclick = () => setRecording(false);
+
+  // Keep the lower-left button above attribution wrapped across narrow screens.
+  const attribution = document.querySelector('.leaflet-bottom.leaflet-right');
+  const placeMobileMenu = () => {
+    const ams = $('ams'), narrow = window.innerWidth <= 760;
+    if (!attribution || !ams) return;
+    const h = attribution.getBoundingClientRect().height;
+    ams.classList.toggle('mobile-raised', narrow && h > 0);
+    const bottom = Math.max(12, Math.ceil(h) + 8);
+    ams.style.setProperty('--ams-bottom', bottom + 'px');
+    const legend = $('legend'), menu = $('amsBtn');
+    const legendBottom = Math.max(58, bottom + Math.ceil(menu.getBoundingClientRect().height || 34) + 8);
+    legend.classList.toggle('mobile-raised', narrow && h > 0);
+    legend.style.setProperty('--legend-bottom', legendBottom + 'px');
+    const panel = $('panel');
+    const legendH = legend.style.display === 'none' ? 0 : legend.offsetHeight;
+    const top = panel.offsetTop || 58;
+    const available = window.innerHeight - top - legendBottom - legendH - 10;
+    panel.classList.toggle('mobile-raised', narrow && h > 0 && window.innerHeight >= 500);
+    panel.style.setProperty('--panel-height', Math.max(160, Math.floor(available)) + 'px');
+  };
+  if (attribution && window.ResizeObserver) {
+    const layoutObserver = new ResizeObserver(placeMobileMenu);
+    layoutObserver.observe(attribution);
+    layoutObserver.observe($('legend'));
+  }
+  window.addEventListener('resize', placeMobileMenu);
+  placeMobileMenu();
   try { if (new URLSearchParams(location.search).get('record') === '1') setTimeout(() => setRecording(true), 0); } catch (e) {}
 
   const pt = $('panelToggle');

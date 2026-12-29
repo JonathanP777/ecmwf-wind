@@ -41,7 +41,7 @@ button,select,input{font-family:inherit}
 
 /* ---------- main control panel ---------- */
 #panel{position:absolute;top:calc(var(--topbar) + 12px);left:56px;width:372px;max-width:calc(100vw - 70px);z-index:1000;box-sizing:border-box;
-  background:var(--panel);-webkit-
+  background:var(--panel);
   padding:12px 14px 10px;border-radius:var(--radius);border:1px solid var(--line-strong);box-shadow:var(--shadow);font-size:13px;
   max-height:calc(100vh - var(--topbar) - 90px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:#334155 transparent}
 .titlerow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px}
@@ -115,7 +115,7 @@ kbd{font:600 10.5px var(--font);background:#1b2740;border:1px solid var(--line-s
 .lnote{font-weight:400;color:#a7b1c0}
 
 /* ---------- legend ---------- */
-#legend{position:absolute;bottom:26px;right:12px;z-index:1000;background:var(--panel);-webkit-
+#legend{position:absolute;bottom:26px;right:12px;z-index:1000;background:var(--panel);
   padding:10px 12px 9px;border-radius:12px;border:1px solid var(--line-strong);box-shadow:var(--shadow);font-size:11.5px}
 #legend .ltitle{font-weight:700;margin-bottom:6px;font-size:12.5px}
 #legendBar{display:block;border-radius:4px;width:280px;height:14px}
@@ -258,7 +258,7 @@ body.ens-model:not(.ens-member) #barbBlock{display:none}
 
 /* ---------- recording mode ---------- */
 #recCard{position:absolute;top:22px;left:24px;z-index:1000;min-width:380px;max-width:46vw;box-sizing:border-box;
-  background:rgba(9,14,26,.84);-webkit-
+  background:rgba(9,14,26,.84);
   border:1px solid rgba(255,255,255,.14);border-left:5px solid var(--accent);border-radius:16px;padding:14px 22px 14px 20px;box-shadow:0 12px 36px rgba(0,0,0,.5)}
 #recCard[hidden]{display:none}
 .rcBrand{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:#bfe6ff}
@@ -343,4 +343,37 @@ body.recording .vpin-dot{width:12px;height:12px}
 }
 @media (max-width:760px) and (orientation:landscape){
   #panel{max-width:360px;right:auto}
+}
+
+/* keep endpoint labels inside the legend */
+#legendTicks span.tickStart{transform:none}
+#legendTicks span.tickEnd{transform:translateX(-100%)}
+/* recording mode: always let touch users exit; reveal on the timeline for mouse users */
+#recExit{display:none}
+body.recording #recExit{display:inline-flex;border:1px solid var(--line-strong);border-radius:10px;background:var(--ctl);color:var(--text);
+  padding:7px 10px;font-size:12px;cursor:pointer;white-space:nowrap;opacity:0;transition:opacity .15s}
+body.recording #recCard:hover #recExit,body.recording #recCard:focus-within #recExit{opacity:1}
+@media (hover:none),(pointer:coarse),(max-width:760px){
+  body.recording #recExit{opacity:1}
+}
+@media (max-width:760px){
+  body.recording #recExit{padding:6px 8px;font-size:11px}
+  .leaflet-control-attribution{font-size:8.5px!important;line-height:1.25;box-sizing:border-box}
+  #ams.mobile-raised{bottom:var(--ams-bottom,12px)}
+}
+
+/* On desktop, reveal the exit button above the timeline without shifting its controls. */
+@media (hover:hover) and (pointer:fine) and (min-width:761px){
+
+}
+@media (max-width:760px){
+  body:not(.recording) #legend.mobile-raised{bottom:var(--legend-bottom,58px)}
+}
+
+body.recording #recExit{position:absolute;top:9px;right:10px;align-items:center;justify-content:center;z-index:2}
+@media (max-width:760px){
+  .leaflet-bottom.leaflet-right{left:0;right:0;display:flex;justify-content:flex-end}
+  .leaflet-bottom.leaflet-right .leaflet-control-attribution{width:100%;max-width:100vw;text-align:left;overflow-wrap:anywhere}
+  body.recording #recCard .rcBrand{padding-right:48px}
+  body:not(.recording) #panel.mobile-raised{max-height:var(--panel-height,calc(100dvh - var(--topbar) - 110px))}
 }
