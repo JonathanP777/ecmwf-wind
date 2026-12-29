@@ -1,6 +1,6 @@
 /* Borders & lines: coastlines, country borders, states/provinces, US counties, lakes, rivers, cities, lat/lon grid,
-   plus basemap opacity. (Basemaps are label-free; City names is the only place-name layer.) All drawn on canvases in the 'coast' pane (above the colour shading), so the
-   PNG export (draw.js) picks them up. Settings are saved in localStorage ('windLines').
+   plus basemap opacity. (Basemaps are label-free; City names is the only place-name layer.) Borders and the grid are drawn on canvases in the 'coast' pane (above the colour shading).
+   City names have their own pane above all weather layers and borders. The PNG export (draw.js) picks up both. Settings are saved in localStorage ('windLines').
    Data files in vendor/lines/*.json are delta-encoded polylines: {"s":scale,"l":[[x0,y0,dx1,dy1,...],...]}
    (lon/lat * scale as integers); built by tools/build_lines.sh from Natural Earth + US Census (public domain). */
 (function () {
@@ -171,8 +171,14 @@ function applyLines() {
   updateAttrib();
 }
 
-// ---------- overlay canvas: lat/lon grid + city names ----------
+// ---------- overlay canvases: lat/lon grid + city names ----------
 const ov = L.DomUtil.create('canvas', 'wind-canvas', map.getPane('coast'));
+// 440: above particles (420), isobars (425), barbs (430) and borders (400/435);
+// below drop pins (450), drawings (460/470) and the UI.
+const cityPane = map.createPane('cities');
+cityPane.style.zIndex = '440';
+cityPane.style.pointerEvents = 'none';
+const cityCv = L.DomUtil.create('canvas', 'wind-canvas', cityPane);
 const dpr = Math.min(window.devicePixelRatio || 1, 2);
 function rgba(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
 function gridStep(z) { return z <= 2 ? 30 : z <= 3 ? 20 : z <= 4 ? 10 : z <= 6 ? 5 : z <= 7 ? 2 : z <= 9 ? 1 : 0.5; }
@@ -204,8 +210,13 @@ function drawOverlay() {
       if (x > 30 && x < s.x - 20) ctx.fillText(fmtDeg(+w.toFixed(2), 'E', 'W'), x, s.y - 18);
     }
   }
+  cityCv.width = Math.round(s.x * dpr); cityCv.height = Math.round(s.y * dpr);
+  cityCv.style.width = s.x + 'px'; cityCv.style.height = s.y + 'px';
+  L.DomUtil.setPosition(cityCv, map.containerPointToLayerPoint([0, 0]));
+  const cityCtx = cityCv.getContext('2d'); cityCtx.setTransform(dpr, 0, 0, dpr, 0, 0); cityCtx.clearRect(0, 0, s.x, s.y);
   const c = cfg.layers.cities, cd = state.cities && state.cities.data;
   if (c.on && cd) {
+    const ctx = cityCtx;
     const z = map.getZoom(), size = Math.round(11 * c.width), placed = [], b = map.getBounds().pad(0.05);
     ctx.font = `600 ${size}px system-ui, sans-serif`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.lineJoin = 'round';
     let count = 0;
