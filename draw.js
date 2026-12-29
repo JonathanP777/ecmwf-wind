@@ -474,7 +474,7 @@ async function renderPNG(withTiles) {
     const r = lg.getBoundingClientRect(), x = r.left - MR.left, y = r.top - MR.top;
     if (x >= 0 && y >= 0 && !getComputedStyle(lg).transform.startsWith('matrix(0')) {
       ctx.fillStyle = 'rgba(20,22,28,.88)'; rrect(ctx, x, y, r.width, r.height, 8); ctx.fill();
-      lg.querySelectorAll('canvas').forEach(c => { const q = c.getBoundingClientRect(); ctx.drawImage(c, q.left - MR.left, q.top - MR.top, q.width, q.height); });
+      lg.querySelectorAll('canvas').forEach(c => { const q = c.getBoundingClientRect(); if (!q.width || !q.height || (c.id === 'barbKey' && settings.barbKey === false)) return; ctx.drawImage(c, q.left - MR.left, q.top - MR.top, q.width, q.height); });
       drawDomText(ctx, lg, MR.left, MR.top);
     }
   }

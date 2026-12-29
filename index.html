@@ -79,7 +79,7 @@
     <div class="row toggles">
       <label title="Animated streaks that flow with the wind"><input type="checkbox" id="tParticles"> Wind flow</label>
       <label title="Wind barbs show wind speed and direction (always in knots)"><input type="checkbox" id="tBarbs"> Barbs</label>
-      <label title="Lines of equal sea-level pressure, every 4 hPa"><input type="checkbox" id="tIsobars"> Isobars (MSLP)</label>
+      <label title="Lines of equal sea-level pressure, every 2 hPa; bold, labelled lines every 4 hPa"><input type="checkbox" id="tIsobars"> Isobars (MSLP)</label>
     </div>
   </section>
 
@@ -115,6 +115,8 @@
       <input type="range" id="sTrail" min="1" max="10" step="1"><output id="oTrail"></output></div>
     <div class="srow"><label for="sDensity">Particle density</label>
       <input type="range" id="sDensity" min="0.25" max="3" step="0.25"><output id="oDensity"></output></div>
+    <div class="grpHead" style="margin-top:8px">Legend</div>
+    <label class="scheck" for="sBarbKey" title="Show or hide the wind barb key in the legend, including saved images. Wind barbs on the map are not affected."><input type="checkbox" id="sBarbKey" checked> Show barb key in legend</label>
     <div class="srow"><span></span><button id="sReset">Reset to defaults</button></div>
     <div class="snote">Saved on this device. Wind barbs always use knots.</div>
   </div>

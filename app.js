@@ -34,7 +34,7 @@ const $ = id => document.getElementById(id);
 
 // ---------- user settings (saved in localStorage) ----------
 const DEFAULTS = { units: 'kt', tempUnit: 'F', precipUnit: 'in', shade: 'speed', precipPeriod: '3',
-  speed: 0.4, width: 1.0, trail: 6, density: 1.0, particles: true, barbs: true, isobars: false, ensIso: true,
+  speed: 0.4, width: 1.0, trail: 6, density: 1.0, particles: true, barbs: true, barbKey: true, isobars: false, ensIso: true,
   ensView: 'stats', ensMember: 1,
   // pinpoint readout options ("Additional Map Settings" menu)
   // hoverAuto: show the variable(s) matching the displayed layer; hv* = extra (or, with auto off, the full manual set)
@@ -167,6 +167,12 @@ function loadStep(i, low) {
   return p;
 }
 async function fetchStep(i, key, low) {
+  const grid = meta;
+  const f = await fetchStepData(i, key, low);
+  f.grid = grid;
+  return f;
+}
+async function fetchStepData(i, key, low) {
   const st = meta.steps[i], n = String(st.hour).padStart(3, '0'), base = runBase(), bq = bust();
   // base + cache-buster are kept with the step so a late extra layer load still reads this run's folder
   if (isEnsMember()) {
@@ -382,13 +388,43 @@ const PTHR = {
 const RTHR = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70];
 const RCOL = [[4,233,231],[1,159,244],[3,0,244],[2,253,2],[1,197,1],[0,142,0],[253,248,2],[229,188,0],[253,149,0],[253,0,0],[212,0,0],[188,0,0],[248,0,253],[152,84,198]];
 function rIndex(dbz) { let k = -1; while (k + 1 < RTHR.length && dbz >= RTHR[k + 1]) k++; return k; }
-// ensemble MSLP (hPa): pink/purple below ~950, blues/greens toward 1000, then yellow, orange, red
-const MLUT = makeLut([
-  [870,[160,0,70]],[900,[210,20,130]],[920,[255,70,190]],[940,[200,50,210]],[950,[150,40,200]],
-  [960,[90,40,220]],[970,[30,80,230]],[980,[20,150,220]],[990,[20,185,110]],[1000,[70,200,50]],
-  [1008,[200,220,40]],[1016,[255,210,30]],[1024,[255,140,20]],[1032,[230,40,20]],[1040,[160,0,20]],[1080,[80,0,30]]
-], 870, 1080);
-const MSL_TICKS = [880, 900, 920, 940, 960, 980, 1000, 1020, 1040, 1060];
+// MSLP (hPa): discrete 4 hPa bands whose edges coincide with the main isobars.
+const MSL_LO = 940, MSL_HI = 1052;
+const MSL_COLORS = [
+  [62,12,105], // 940–944
+  [103,35,151], // 944–948
+  [139,35,181], // 948–952
+  [190,65,211], // 952–956
+  [166,35,158], // 956–960
+  [225,119,206], // 960–964
+  [164,60,193], // 964–968
+  [139,83,203], // 968–972
+  [79,59,191], // 972–976
+  [77,105,217], // 976–980
+  [33,113,221], // 980–984
+  [95,167,239], // 984–988
+  [35,131,165], // 988–992
+  [63,193,209], // 992–996
+  [36,149,142], // 996–1000
+  [125,214,188], // 1000–1004
+  [157,220,192], // 1004–1008
+  [225,240,229], // 1008–1012
+  [243,242,234], // 1012–1016
+  [255,235,155], // 1016–1020
+  [244,201,41], // 1020–1024
+  [255,188,63], // 1024–1028
+  [231,139,17], // 1028–1032
+  [247,133,53], // 1032–1036
+  [205,77,30], // 1036–1040
+  [231,74,75], // 1040–1044
+  [174,34,56], // 1044–1048
+  [125,15,47] // 1048 and above
+];
+const MSL_TICKS = Array.from({ length: (MSL_HI - MSL_LO) / 8 + 1 }, (_, i) => MSL_LO + i * 8);
+function mslBand(hpa) {
+  const k = Math.floor((hpa - MSL_LO) / 4);
+  return MSL_COLORS[Math.max(0, Math.min(MSL_COLORS.length - 1, k))];
+}
 function pThresholds(period) { return PTHR[settings.precipUnit][period === 'total' ? 'total' : 'int']; }
 function pIndex(mm, thr) {  // -1 = transparent
   const v = settings.precipUnit === 'in' ? mm / 25.4 : mm; let k = -1;
@@ -436,8 +472,7 @@ function drawShade() {
       } else if (mode === 'msl' || ENS_SHADES.includes(mode)) {
         const hpa = mode === 'msl' ? samplePres(lat, lon) : sampleEns(lat, lon, mode === 'mslmin' ? 0 : mode === 'mslmean' ? 1 : 2);
         if (hpa === null) continue;
-        const k = (Math.min(1080, Math.max(870, Math.round(hpa))) - 870) * 3;
-        r = MLUT[k]; gg = MLUT[k + 1]; b = MLUT[k + 2]; a = 200;
+        [r, gg, b] = mslBand(hpa); a = 230;
       } else {
         const mm = samplePcp(lat, lon, period); if (mm === null) continue;
         const k = pIndex(mm, thr); if (k < 0) continue;
@@ -521,7 +556,191 @@ function drawBarbs() {
   }
 }
 
-// ---------- isobars (MSL pressure every 4 hPa) + H/L ----------
+// Existing runs store 4 hPa isobars. Build the intermediate 2 hPa lines in the browser
+// from the already-loaded pressure grid, so older runs work too and no storage is added.
+function intermediateIsobars(f) {
+  const iso = f.iso;
+  if (iso.intermediate) return iso.intermediate;
+  const g = f.grid || meta, W0 = f.w, H0 = f.h;
+  let px, ch, lo, hi;
+  if (f.ens) {
+    px = f.ens;
+    ch = f.isoAll && iso === f.isoAll.mean && iso !== f.isoAll.min ? 1 : f.isoAll && iso === f.isoAll.max && iso !== f.isoAll.min ? 2 : 0;
+    lo = f.st.pLo != null ? f.st.pLo : 870; hi = f.st.pHi != null ? f.st.pHi : 1080;
+  } else if (f.met) {
+    px = f.met; ch = 1; lo = f.st.pMin; hi = f.st.pMax;
+  } else if (f.wind && f.key.includes(':m')) {
+    px = f.wind; ch = 3;
+    lo = g.pLo != null ? g.pLo : 870; hi = g.pHi != null ? g.pHi : 1080;
+  }
+  if (!px || !Number.isFinite(lo) || !Number.isFinite(hi)) return (iso.intermediate = []);
+  const regional = g.global === false, wrap = !regional;
+  const sx = Math.max(1, Math.round((regional ? 0.16 : 1) / g.dlon));
+  const sy = Math.max(1, Math.round((regional ? 0.12 : 1) / g.dlat));
+  const W = regional ? Math.ceil(W0 / sx) : Math.floor(W0 / sx);
+  const H = Math.ceil(H0 / sy);
+  let z = new Float32Array(W * H).fill(NaN);
+  const scale = (hi - lo) / 255;
+  for (let j = 0; j < H; j++) {
+    const y = j * sy;
+    for (let i = 0; i < W; i++) {
+      const o = (y * W0 + i * sx) * 4;
+      if (g.masked && f.wind && !f.wind[o + 3]) continue;
+      z[j * W + i] = lo + px[o + ch] * scale;
+    }
+  }
+
+  // Separable smoothing removes 8-bit quantization noise without crossing regional boundaries.
+  const radius = regional ? 2 : 1;
+  function smooth(src, horizontal) {
+    const dst = new Float32Array(src.length);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const k = j * W + i;
+      if (src[k] !== src[k]) { dst[k] = NaN; continue; }
+      let sum = 0, weight = 0;
+      for (let d = -radius; d <= radius; d++) {
+        let x = horizontal ? i + d : i, y = horizontal ? j : j + d;
+        if (horizontal) {
+          if (wrap) x = (x + W) % W;
+          else x = x < 0 ? 0 : x >= W ? W - 1 : x;
+        } else y = y < 0 ? 0 : y >= H ? H - 1 : y;
+        const v = src[y * W + x];
+        if (v !== v) continue;
+        const w = radius + 1 - Math.abs(d);
+        sum += v * w; weight += w;
+      }
+      dst[k] = sum / weight;
+    }
+    return dst;
+  }
+  for (let pass = 0; pass < 2; pass++) { z = smooth(z, true); z = smooth(z, false); }
+
+  const dlon = g.dlon * sx, dlat = g.dlat * sy;
+  const groups = new Map();
+  const cols = wrap ? W : W - 1;
+  // Edge ids: horizontal and vertical edges of the contour grid.
+  function edgeId(i, j, vertical) {
+    if (wrap && i === W) i = 0;
+    return (j * W + i) * 2 + vertical;
+  }
+  for (let j = 0; j < H - 1; j++) {
+    const lat0 = g.lat0 - j * dlat, lat1 = lat0 - dlat;
+    if (!regional && (lat0 < -85 || lat1 > 85)) continue;
+    for (let i = 0; i < cols; i++) {
+      const i1 = wrap ? (i + 1) % W : i + 1;
+      const a = z[j * W + i], b = z[j * W + i1], c = z[(j + 1) * W + i1], d = z[(j + 1) * W + i];
+      if (a !== a || b !== b || c !== c || d !== d) continue;
+      const mn = Math.min(a, b, c, d), mx = Math.max(a, b, c, d);
+      let lev = Math.floor((mn - 2) / 4) * 4 + 2;
+      if (lev <= mn) lev += 4;
+      for (; lev <= mx; lev += 4) {
+        const code = (a >= lev ? 8 : 0) | (b >= lev ? 4 : 0) | (c >= lev ? 2 : 0) | (d >= lev ? 1 : 0);
+        if (code === 0 || code === 15) continue;
+        let gr = groups.get(lev);
+        if (!gr) { gr = []; groups.set(lev, gr); }
+        const pts = new Array(4);
+        // 0 top, 1 right, 2 bottom, 3 left
+        const point = e => {
+          let x, y, id;
+          if (e === 0 || e === 2) {
+            const yy = e === 0 ? j : j + 1, v0 = e === 0 ? a : d, v1 = e === 0 ? b : c;
+            x = i + (lev - v0) / (v1 - v0); y = yy;
+            id = edgeId(i, yy, 0) * 128;
+          } else {
+            const xx = e === 3 ? i : i + 1, v0 = e === 3 ? a : b, v1 = e === 3 ? d : c;
+            x = xx; y = j + (lev - v0) / (v1 - v0);
+            id = edgeId(xx, j, 1) * 128;
+          }
+          // At an exact corner, adjacent edges of the same level can share a point.
+          x = g.lon0 + x * dlon; y = g.lat0 - y * dlat;
+          return { id, x, y };
+        };
+        const add = (e0, e1) => {
+          const p = pts[e0] || (pts[e0] = point(e0)), q = pts[e1] || (pts[e1] = point(e1));
+          gr.push(p.id, p.x, p.y, q.id, q.x, q.y);
+        };
+        const centerHigh = (a + b + c + d) / 4 >= lev;
+        switch (code) {
+          case 1: case 14: add(2, 3); break;
+          case 2: case 13: add(1, 2); break;
+          case 3: case 12: add(1, 3); break;
+          case 4: case 11: add(0, 1); break;
+          case 6: case 9: add(0, 2); break;
+          case 7: case 8: add(0, 3); break;
+          case 5:
+            // b (4) and d (1) high
+            if (centerHigh) { add(0, 3); add(1, 2); }
+            else { add(0, 1); add(2, 3); }
+            break;
+          case 10:
+            // a (8) and c (2) high
+            if (centerHigh) { add(0, 1); add(2, 3); }
+            else { add(0, 3); add(1, 2); }
+            break;
+        }
+      }
+    }
+  }
+
+  const out = [];
+  for (const [v, segs] of groups) {
+    const n = segs.length / 6, used = new Uint8Array(n), adj = new Map();
+    for (let k = 0; k < n; k++) {
+      for (let e = 0; e < 2; e++) {
+        // Include longitude at the dateline so adjoining wrapped cells remain separate polylines.
+        const id = segs[k * 6 + e * 3];
+        const old = adj.get(id);
+        if (old === undefined) adj.set(id, k);
+        else if (typeof old === 'number') adj.set(id, [old, k]);
+        else old.push(k);
+      }
+    }
+    const build = (start, startEnd) => {
+      const pts = [];
+      let k = start, end = startEnd;
+      pts.push(segs[k * 6 + end * 3 + 1], segs[k * 6 + end * 3 + 2]);
+      while (k !== -1 && !used[k]) {
+        used[k] = 1;
+        const other = 1 - end, off = k * 6 + other * 3;
+        pts.push(segs[off + 1], segs[off + 2]);
+        const list = adj.get(segs[off]);
+        let next = -1, nextEnd = 0;
+        const candidates = Array.isArray(list) ? list : [list];
+        for (const c of candidates) {
+          if (c === undefined || used[c]) continue;
+          if (segs[c * 6] === segs[off]) { next = c; nextEnd = 0; break; }
+          if (segs[c * 6 + 3] === segs[off]) { next = c; nextEnd = 1; break; }
+        }
+        if (next !== -1) {
+          const no = next * 6 + nextEnd * 3;
+          // The longitude wraps from +180 to -180 at the dateline.
+          if (Math.abs(segs[no + 1] - segs[off + 1]) > 180) next = -1;
+        }
+        k = next; end = nextEnd;
+      }
+      if (pts.length < 4) return;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let q = 0; q < pts.length; q += 2) {
+        if (pts[q] < x0) x0 = pts[q]; if (pts[q] > x1) x1 = pts[q];
+        if (pts[q + 1] < y0) y0 = pts[q + 1]; if (pts[q + 1] > y1) y1 = pts[q + 1];
+      }
+      // Drop tiny closed specks caused by noise.
+      if (pts.length <= 8 && x1 - x0 < dlon * 1.5 && y1 - y0 < dlat * 1.5) return;
+      out.push({ v, pts: new Float32Array(pts), bb: [x0, y0, x1, y1], minor: true });
+    };
+    for (let k = 0; k < n; k++) {
+      if (used[k]) continue;
+      for (let e = 0; e < 2 && !used[k]; e++) {
+        if (!Array.isArray(adj.get(segs[k * 6 + e * 3]))) build(k, e);
+      }
+    }
+    for (let k = 0; k < n; k++) if (!used[k]) build(k, 0);
+  }
+  iso.intermediate = out;
+  return out;
+}
+
+// ---------- isobars (MSL pressure every 2 hPa) + H/L ----------
 function drawIsobars() {
   fitCanvas(isoCv, dpr);
   const ctx = isoCv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -534,29 +753,53 @@ function drawIsobars() {
   const labels = [], placed = [];
   const free = (x, y, r) => placed.every(p => Math.abs(p[0] - x) > r || Math.abs(p[1] - y) > r * 0.6);
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  for (const l of field.iso.lines) {
-    if (l.bb[1] > N || l.bb[3] < S) continue;
+  // Batch lines by style: intermediate lines underneath, labelled 4 hPa lines above.
+  const paths = [new Path2D(), new Path2D(), new Path2D()];
+  const origin = map.latLngToContainerPoint([0, 0]);
+  const east = map.latLngToContainerPoint([0, 90]);
+  const north = map.latLngToContainerPoint([45, 0]);
+  const xScale = (east.x - origin.x) / 90;
+  const yScale = (north.y - origin.y) / Math.asinh(Math.tan(Math.PI / 4));
+  const render = l => {
+    if (l.bb[1] > N || l.bb[3] < S) return;
     for (const off of offsets) {
       if (l.bb[0] + off > E || l.bb[2] + off < W) continue;
       const p = l.pts; let dist = 0, nextLab = 120, px = 0, py = 0;
-      ctx.beginPath();
+      const cls = l.v % 4 !== 0 ? 0 : (l.v % 20 === 0 || l.v === 1012 ? 2 : 1);
+      const path = paths[cls];
       for (let k = 0; k < p.length; k += 2) {
-        const pt = map.latLngToContainerPoint([p[k + 1], p[k] + off]);
-        if (k === 0) ctx.moveTo(pt.x, pt.y);
+        const lat = Math.max(-85.05112878, Math.min(85.05112878, p[k + 1]));
+        const x = origin.x + (p[k] + off) * xScale;
+        const y = origin.y + Math.asinh(Math.tan(lat * Math.PI / 180)) * yScale;
+        if (k === 0) path.moveTo(x, y);
         else {
-          ctx.lineTo(pt.x, pt.y); dist += Math.hypot(pt.x - px, pt.y - py);
-          if (dist > nextLab && pt.x > 30 && pt.y > 20 && pt.x < size.x - 30 && pt.y < size.y - 20) {
-            if (free(pt.x, pt.y, 70)) { labels.push([pt.x, pt.y, l.v]); placed.push([pt.x, pt.y]); }
-            nextLab = dist + 380;
+          // Skip subpixel segments when zoomed out, retaining the final point.
+          if (k < p.length - 2 && Math.abs(x - px) < 0.65 && Math.abs(y - py) < 0.65) continue;
+          path.lineTo(x, y);
+          if (cls !== 0) {
+            dist += Math.hypot(x - px, y - py);
+            if (dist > nextLab && x > 30 && y > 20 && x < size.x - 30 && y < size.y - 20) {
+              if (free(x, y, 70)) { labels.push([x, y, l.v]); placed.push([x, y]); }
+              nextLab = dist + 380;
+            }
           }
         }
-        px = pt.x; py = pt.y;
+        px = x; py = y;
       }
-      const major = l.v % 20 === 0 || l.v === 1012;
-      ctx.strokeStyle = 'rgba(15,15,20,0.55)'; ctx.lineWidth = major ? 3.6 : 2.8; ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = major ? 1.8 : 1.1; ctx.stroke();
     }
-  }
+  };
+  for (const l of intermediateIsobars(field)) render(l);
+  for (const l of field.iso.lines) render(l);
+  const styles = [
+    ['rgba(15,15,20,0.30)', 1.8, 'rgba(255,255,255,0.65)', 0.7],
+    ['rgba(15,15,20,0.65)', 3.2, 'rgba(255,255,255,0.95)', 1.5],
+    ['rgba(15,15,20,0.72)', 3.9, 'rgba(255,255,255,1)', 2.0]
+  ];
+  paths.forEach((path, k) => {
+    const st = styles[k];
+    ctx.strokeStyle = st[0]; ctx.lineWidth = st[1]; ctx.stroke(path);
+    ctx.strokeStyle = st[2]; ctx.lineWidth = st[3]; ctx.stroke(path);
+  });
   ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const [x, y, v] of labels) {
     const t = String(v), w = ctx.measureText(t).width + 6;
@@ -650,7 +893,7 @@ function updateTimeText(i) {
   const st = meta.steps[i];
   $('stepLabel').textContent = '+' + st.hour + 'h';
   $('stepLabel').title = 'Day ' + (st.hour / 24).toFixed(1);
-  $('validtime').innerHTML = '<div class="vtMain">' + fmtPacific(st.valid) + '</div><div class="vtSub">' + fmtTime(st.valid) + ' · forecast hour <b>+' + st.hour + 'h</b></div>';
+  $('validtime').innerHTML = '<div class="vtMain">' + fmtPacific(st.valid) + '</div><div class="vtSub">Forecast hour <b>+' + st.hour + 'h</b></div>';
   updateRecCard();
 }
 async function setStep(i) {
@@ -940,7 +1183,7 @@ pinCtl = (function () {
   function lutAt(lut, k) { k *= 3; return [lut[k], lut[k + 1], lut[k + 2]]; }
   function speedColor(ms) { return lutAt(LUT, Math.min(100, Math.max(0, Math.round(ms * MS2KT)))); }
   function tempColor(c) { return lutAt(TLUT, Math.min(120, Math.max(-40, Math.round(c * 9 / 5 + 32))) + 40); }
-  function mslColor(hpa) { return lutAt(MLUT, Math.min(1080, Math.max(870, Math.round(hpa))) - 870); }
+  function mslColor(hpa) { return mslBand(hpa); }
   function pcpColor(mm, period) {
     if (mm == null) return null;
     const k = pIndex(mm, pThresholds(period));
@@ -1186,10 +1429,11 @@ function drawLegend() {
   ctx.clearRect(0, 0, W, c.height); ticks.innerHTML = '';
   const tick = (x, t) => { const s = document.createElement('span'); s.style.left = (x / W * 100).toFixed(2) + '%'; s.textContent = t; if (x <= W * 0.025) s.className = 'tickStart'; else if (x >= W * 0.975) s.className = 'tickEnd'; ticks.appendChild(s); };
   const mode = effShade();
+  $('legend').classList.toggle('msl-legend', mode === 'msl' || ENS_SHADES.includes(mode));
   $('legend').style.display = mode === 'off' ? 'none' : '';
   const hint = $('legendHint');
   if (hint) hint.textContent = ({ speed: 'Colours show how strong the wind is', gust: 'Strongest gusts in the period', temp: 'Air temperature near the ground',
-    precip: 'Darker / warmer colours = more rain or snow', refl: 'Simulated radar: green = light, red = heavy', msl: 'Low pressure (L) often means stormy weather',
+    precip: 'Darker / warmer colours = more rain or snow', refl: 'Simulated radar: green = light, red = heavy', msl: '',
     mslmin: 'Lowest pressure any ensemble member shows', mslmean: 'Average pressure of all members', mslmax: 'Highest pressure any ensemble member shows' })[mode] || '';
   if (mode === 'speed' || mode === 'gust') {
     for (let x = 0; x < W; x++) { const k = Math.round(x / (W - 1) * 100); ctx.fillStyle = `rgb(${LUT[k*3]},${LUT[k*3+1]},${LUT[k*3+2]})`; ctx.fillRect(x, 0, 1, c.height); }
@@ -1206,9 +1450,16 @@ function drawLegend() {
     RTHR.forEach((t, k) => { ctx.fillStyle = `rgb(${RCOL[k].join(',')})`; ctx.fillRect(k * bw, 0, bw - 1, c.height); if (k % 2 === 0) tick(k * bw + 2, t); });
     $('legendTitle').textContent = 'Radar reflectivity, composite (dBZ)';
   } else if (mode === 'msl' || ENS_SHADES.includes(mode)) {
-    const lo = 870, hi = 1080;
-    for (let x = 0; x < W; x++) { const k = Math.round(lo + x / (W - 1) * (hi - lo)); ctx.fillStyle = `rgb(${MLUT[(k - lo) * 3]},${MLUT[(k - lo) * 3 + 1]},${MLUT[(k - lo) * 3 + 2]})`; ctx.fillRect(x, 0, 1, c.height); }
-    MSL_TICKS.filter(t => t >= lo && t <= hi).forEach(t => tick((t - lo) / (hi - lo) * W, t));
+    const lo = MSL_LO, hi = MSL_HI, bw = W / MSL_COLORS.length;
+    MSL_COLORS.forEach((col, k) => {
+      const x0 = Math.round(k * bw), x1 = Math.round((k + 1) * bw);
+      ctx.fillStyle = 'rgb(' + col.join(',') + ')'; ctx.fillRect(x0, 0, x1 - x0, c.height);
+    });
+    MSL_TICKS.forEach((t, k) => {
+      const x = (t - lo) / (hi - lo) * W;
+      tick(x, t);
+      ticks.lastElementChild.classList.add(k % 2 ? 'mslTickLower' : 'mslTickUpper');
+    });
     if (mode === 'msl') $('legendTitle').textContent = 'Sea-level pressure (hPa, member ' + memberNum() + ')';
     else {
       const lab = { mslmin: 'Ensemble min MSLP', mslmean: 'Ensemble mean MSLP', mslmax: 'Ensemble max MSLP' }[mode];
@@ -1239,6 +1490,8 @@ function drawLegend() {
   const strings = ['units', 'tempUnit', 'precipUnit'];
   const out = { speed: v => v.toFixed(2) + '×', width: v => v.toFixed(2) + ' px', trail: v => String(v), density: v => v.toFixed(2) + '×' };
   function sync() {
+    $('sBarbKey').checked = settings.barbKey;
+    $('barbBlock').hidden = !settings.barbKey;
     for (const k in els) { $(els[k]).value = settings[k]; if (out[k]) $('o' + els[k].slice(1)).textContent = out[k](settings[k]); }
   }
   function apply(k) {
@@ -1253,6 +1506,10 @@ function drawLegend() {
       sync(); saveSettings(); apply(k);
     });
   }
+  $('sBarbKey').onchange = e => {
+    settings.barbKey = e.target.checked;
+    sync(); saveSettings();
+  };
   $('sReset').onclick = () => {
     Object.assign(settings, DEFAULTS); sync(); saveSettings(); hoverUI.sync(); refreshPins();
     $('shadeSel').value = effShade(); $('pcpSel').value = settings.precipPeriod;
@@ -1288,7 +1545,7 @@ async function openRun(id, keepValid) {
   meta = m; field = null;
   switchingRun = false;
   const latest = MODEL.runs[0].id === id;
-  let info = 'Model run ' + fmtTime(m.run) + (latest ? ' (latest)' : '') + ' · ' + (m.resLabel || m.res + '°') + ' grid';
+  let info = 'Model run ' + runLabel(m.run) + (latest ? ' (latest)' : '') + ' · ' + (m.resLabel || m.res + '°') + ' grid';
   if (isEnsMember()) info += ' · member ' + memberNum() + ' of ' + (m.nMembers || 50);
   $('runinfo').textContent = info;
   const s = $('slider'); s.max = m.steps.length - 1;
@@ -1338,7 +1595,7 @@ async function setEnsMember(n) {
   if (!isEnsMember() || !meta || switchingRun) return;
   field = null;
   const latest = MODEL.runs[0] && MODEL.runs[0].id === meta.id;
-  $('runinfo').textContent = 'Model run ' + fmtTime(meta.run) + (latest ? ' (latest)' : '') + ' · ' + (meta.resLabel || meta.res + '°') + ' grid · member ' + memberNum() + ' of ' + (meta.nMembers || 50);
+  $('runinfo').textContent = 'Model run ' + runLabel(meta.run) + (latest ? ' (latest)' : '') + ' · ' + (meta.resLabel || meta.res + '°') + ' grid · member ' + memberNum() + ' of ' + (meta.nMembers || 50);
   resetParticles();
   await setStep(stepIdx);
 }
@@ -1400,9 +1657,9 @@ function updateRecCard() {
   $('rcModel').textContent = isEnsMember() ? 'ECMWF Ensemble · Member ' + memberNum() : mi.title.replace(/ forecast$/, '');
   $('rcLayer').textContent = layerName();
   $('rcTime').textContent = fmtPacific(st.valid);
-  $('rcSub').textContent = fmtTime(st.valid) + ' · Forecast hour +' + st.hour;
+  $('rcSub').textContent = 'Forecast hour +' + st.hour;
   const latest = MODEL && MODEL.runs[0] && MODEL.runs[0].id === meta.id;
-  $('rcRun').textContent = 'Run ' + runLabel(meta.run) + ' (' + fmtPacific(meta.run) + ')' + (latest ? ' · latest' : '');
+  $('rcRun').textContent = 'Run ' + runLabel(meta.run) + (latest ? ' · latest' : '');
 }
 (function uiExtras() {
   const recBtn = $('recBtn');

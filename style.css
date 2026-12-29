@@ -110,6 +110,8 @@ kbd{font:600 10.5px var(--font);background:#1b2740;border:1px solid var(--line-s
 .srow select{grid-column:2 / 4}
 .srow input[type=range]{width:100%;margin:0;accent-color:var(--accent)}
 .srow output{text-align:right;color:#ccc;font-variant-numeric:tabular-nums;font-size:12px}
+.scheck{display:flex;align-items:center;gap:7px;margin:6px 0 10px;cursor:pointer}
+.scheck input{margin:0}
 #sReset{grid-column:2 / 4;justify-self:start;background:var(--ctl);color:#fff;border:1px solid var(--line-strong);border-radius:8px;padding:6px 11px;cursor:pointer;font-size:12px}
 .snote{color:var(--muted);font-size:11px;margin-top:4px}
 .lnote{font-weight:400;color:#a7b1c0}
@@ -125,6 +127,7 @@ kbd{font:600 10.5px var(--font);background:#1b2740;border:1px solid var(--line-s
 
 #legendHint:empty{display:none}
 #barbKey{display:block}
+#barbBlock[hidden]{display:none}
 
 /* tooltip */
 #tooltip{position:absolute;z-index:1001;pointer-events:none;background:rgba(9,14,26,.92);padding:7px 10px;border-radius:9px;font-size:12.5px;display:none;white-space:nowrap;
@@ -376,4 +379,27 @@ body.recording #recExit{position:absolute;top:9px;right:10px;align-items:center;
   .leaflet-bottom.leaflet-right .leaflet-control-attribution{width:100%;max-width:100vw;text-align:left;overflow-wrap:anywhere}
   body.recording #recCard .rcBrand{padding-right:48px}
   body:not(.recording) #panel.mobile-raised{max-height:var(--panel-height,calc(100dvh - var(--topbar) - 110px))}
+}
+
+/* Sea-level pressure: staggered labels keep 8 hPa ticks readable. */
+#legend.msl-legend #legendBar,#legend.msl-legend #legendTicks{width:380px}
+body.recording #legend.msl-legend #legendBar,body.recording #legend.msl-legend #legendTicks{width:500px}
+#legend.msl-legend #legendTicks{height:34px}
+#legend.msl-legend #legendTicks span{top:4px;line-height:13px;white-space:nowrap}
+#legend.msl-legend #legendTicks span::before{content:'';position:absolute;top:-4px;left:50%;width:1px;height:3px;background:#cbd5e1}
+#legend.msl-legend #legendTicks span.tickStart::before{left:0}
+#legend.msl-legend #legendTicks span.tickEnd::before{left:auto;right:0}
+#legend.msl-legend #legendTicks span.mslTickLower{top:19px}
+#legend.msl-legend #legendTicks span.mslTickLower::before{top:-19px;height:18px;background:rgba(203,213,225,.55)}
+body.recording #legend.msl-legend #legendTicks{height:45px}
+body.recording #legend.msl-legend #legendTicks span{line-height:18px}
+body.recording #legend.msl-legend #legendTicks span.mslTickLower{top:24px}
+body.recording #legend.msl-legend #legendTicks span.mslTickLower::before{height:23px}
+@media (max-width:760px){
+ #legend.msl-legend #legendBar,#legend.msl-legend #legendTicks,
+ body.recording #legend.msl-legend #legendBar,body.recording #legend.msl-legend #legendTicks{width:min(300px,calc(100vw - 48px))}
+ #legend.msl-legend #legendTicks,body.recording #legend.msl-legend #legendTicks{height:30px;font-size:10px}
+ body.recording #legend.msl-legend #legendTicks span{line-height:13px}
+ #legend.msl-legend #legendTicks span.mslTickLower,body.recording #legend.msl-legend #legendTicks span.mslTickLower{top:17px}
+ #legend.msl-legend #legendTicks span.mslTickLower::before,body.recording #legend.msl-legend #legendTicks span.mslTickLower::before{height:16px}
 }
