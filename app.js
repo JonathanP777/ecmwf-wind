@@ -21,8 +21,15 @@ const MODEL_INFO = {
 };
 let MODEL = null;   // current entry of INDEX.models
 function minfo(m) { m = m || MODEL; return MODEL_INFO[m.key] || { short: m.name, label: m.name, title: m.name + ' forecast', stepTxt: '' }; }
+const MODEL_PLAIN = {
+  ifs: 'ECMWF IFS: the main European global model, trusted for big storms. Runs 4× a day.',
+  aifs: 'ECMWF AIFS: the newer AI model from ECMWF, global, every 6 hours.',
+  hrrr: 'NOAA HRRR: very detailed (3 km) model for the US, updated every hour. Short range.',
+  rrfs: 'NOAA RRFS: detailed (3 km) US model, the successor to the HRRR.',
+  ens: 'ECMWF ENS: 50 slightly different forecasts (\"members\"). Where they agree, confidence is higher.'
+};
 const cache = new Map();   // "run:step" -> decoded step (small LRU so long scrubbing doesn't eat memory)
-const CACHE_MAX = 10;
+const CACHE_MAX = (navigator.deviceMemory && navigator.deviceMemory <= 4) ? 12 : 28;   // decoded steps kept in memory
 const $ = id => document.getElementById(id);
 
 // ---------- user settings (saved in localStorage) ----------
@@ -109,9 +116,32 @@ function modelBase(m) { m = m || MODEL; return /^(https?:|data\/)/.test(m.path) 
 function runDir(id) { const r = MODEL.runs.find(x => x.id === id); return (r && r.dir) || id; }
 function runBase() { return modelBase() + runDir(meta.id) + '/'; }
 function bust() { return '?v=' + encodeURIComponent(meta.generated + meta.res); }
-function loadImg(src) {
+const decodeCv = document.createElement('canvas');
+async function pixelsOf(bmp) {
+  // decode into pixels off the <img> path; one shared canvas avoids allocating a new one per image
+  const w = bmp.width, h = bmp.height;
+  decodeCv.width = w; decodeCv.height = h;
+  const ctx = decodeCv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(bmp, 0, 0);
+  const px = ctx.getImageData(0, 0, w, h).data;
+  if (bmp.close) bmp.close();
+  return { w, h, px };
+}
+const bgControllers = new Set();   // abortable background (prefetch) downloads
+function abortBackground() { bgControllers.forEach(c => c.abort()); bgControllers.clear(); }
+async function loadImg(src, low) {
+  if (window.createImageBitmap && (low || window.AbortController)) {
+    const ac = low ? new AbortController() : null;
+    if (ac) bgControllers.add(ac);
+    try {
+      const r = await fetch(src, { priority: low ? 'low' : 'auto', mode: 'cors', credentials: 'omit', signal: ac ? ac.signal : undefined });
+      if (!r.ok) throw new Error('failed to load ' + src);
+      return await pixelsOf(await createImageBitmap(await r.blob()));
+    } catch (e) { if (e && e.name === 'AbortError') throw e; }
+    finally { if (ac) bgControllers.delete(ac); }
+  }
   return new Promise((res, rej) => {
     const img = new Image(); img.crossOrigin = 'anonymous';   // data host sends CORS headers (needed to read pixels)
+    if (low) img.fetchPriority = 'low';
     img.onload = () => {
       const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
       const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
@@ -123,26 +153,65 @@ function loadImg(src) {
 }
 function cacheGet(k) { if (!cache.has(k)) return null; const f = cache.get(k); cache.delete(k); cache.set(k, f); return f; }
 function cachePut(k, f) { cache.set(k, f); while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value); }
-async function loadStep(i) {
-  const key = MODEL.key + ':' + meta.id + ':' + meta.res + ':' + (isEnsMember() ? 'm' + memberNum() + ':' : '') + i;
-  const hit = cacheGet(key); if (hit) return hit;
+function stepKey(i) {
+  return MODEL.key + ':' + meta.id + ':' + meta.res + ':' + (isEnsMember() ? 'm' + memberNum() + ':' : '') + i;
+}
+const inflight = new Map();   // key -> promise, so a prefetch and a user request share one download
+let fgLoads = 0;   // foreground (user-visible) loads in progress
+function loadStep(i, low) {
+  const key = stepKey(i);
+  const hit = cacheGet(key); if (hit) return Promise.resolve(hit);
+  if (inflight.has(key)) return inflight.get(key);
+  const p = fetchStep(i, key, low).then(f => { cachePut(key, f); return f; }).finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+async function fetchStep(i, key, low) {
   const st = meta.steps[i], n = String(st.hour).padStart(3, '0'), base = runBase(), bq = bust();
   // base + cache-buster are kept with the step so a late extra layer load still reads this run's folder
   if (isEnsMember()) {
     const mem = String(memberNum()).padStart(2, '0');
     const mb = memberBase(), bq2 = bust();
-    const w = await loadImg(mb + 'm' + mem + '/wind_' + n + '.png' + bq2);
-    const f = { key, st: memberStep(st), w: w.w, h: w.h, ens: null, wind: w.px, met: null, pcp: null, rad: null, iso: null, isoAll: null, base: mb + 'm' + mem + '/', bq: bq2 };
-    cachePut(key, f); return f;
+    const w = await loadImg(mb + 'm' + mem + '/wind_' + n + '.png' + bq2, low);
+    return { key, st: memberStep(st), w: w.w, h: w.h, ens: null, wind: w.px, met: null, pcp: null, rad: null, iso: null, isoAll: null, base: mb + 'm' + mem + '/', bq: bq2 };
   }
   if (isEnsStats()) {
-    const e = await loadImg(base + 'ens_' + n + '.png' + bq);
-    const f = { key, st, w: e.w, h: e.h, ens: e.px, wind: null, met: null, pcp: null, rad: null, iso: null, isoAll: null, base, bq };
-    cachePut(key, f); return f;
+    const e = await loadImg(base + 'ens_' + n + '.png' + bq, low);
+    return { key, st, w: e.w, h: e.h, ens: e.px, wind: null, met: null, pcp: null, rad: null, iso: null, isoAll: null, base, bq };
   }
-  const [w, m] = await Promise.all([loadImg(base + 'wind_' + n + '.png' + bq), loadImg(base + 'met_' + n + '.png' + bq)]);
-  const f = { key, st, w: w.w, h: w.h, wind: w.px, met: m.px, pcp: null, rad: null, iso: null, base, bq };
-  cachePut(key, f); return f;
+  const [w, m] = await Promise.all([loadImg(base + 'wind_' + n + '.png' + bq, low), loadImg(base + 'met_' + n + '.png' + bq, low)]);
+  return { key, st, w: w.w, h: w.h, wind: w.px, met: m.px, pcp: null, rad: null, iso: null, base, bq };
+}
+// Load the extra image a step needs for the layer on screen (precipitation periods / radar), so prefetched frames draw at once.
+function warmExtras(f) {
+  if (!f) return Promise.resolve();
+  const mode = effShade(), jobs = [];
+  if (mode === 'precip' && !isEns()) {
+    const p = settings.precipPeriod, img = p === 'total' ? null : pcpImg(p);
+    if (img === 'rad' && !f.rad) jobs.push(loadRad(f).catch(() => {}));
+    else if (img === 'pcp' && !f.pcp) jobs.push(loadPcp(f).catch(() => {}));
+  } else if (mode === 'refl' && hasRefl() && !f.rad) jobs.push(loadRad(f).catch(() => {}));
+  if (isoOn() && !f.iso && !isEnsMember()) jobs.push(loadIso(f).catch(() => {}));
+  return Promise.all(jobs);
+}
+// Background prefetch of the upcoming frames (and the one before), a couple at a time, never competing with the frame being shown.
+let prefetchGen = 0, prefetchDir = 1;
+const PREFETCH_AHEAD = 4;
+function prefetchAround(i) {
+  const gen = ++prefetchGen, n = meta.steps.length, order = [];
+  for (let k = 1; k <= PREFETCH_AHEAD; k++) { const j = i + k * prefetchDir; if (j >= 0 && j < n) order.push(j); }
+  const back = i - prefetchDir; if (back >= 0 && back < n) order.push(back);
+  if (prefetchDir > 0 && i + PREFETCH_AHEAD >= n && n > 1) order.push(0);   // playback loops back to the start
+  const queue = order.filter(j => !cache.has(stepKey(j)) || true);
+  const worker = async () => {
+    while (queue.length) {
+      if (gen !== prefetchGen) return;
+      if (fgLoads > 0) { await new Promise(r => setTimeout(r, 120)); continue; }   // let the hour the user asked for finish first
+      const j = queue.shift();
+      try { const f = await loadStep(j, true); if (gen !== prefetchGen) return; await warmExtras(f); } catch (e) {}
+    }
+  };
+  worker();
 }
 async function loadPcp(f) {
   if (f.pcp) return f;
@@ -545,36 +614,96 @@ function stepParticles() {
   }
   ctx.stroke();
 }
-function loop() { stepParticles(); requestAnimationFrame(loop); }
+// steady ~60 fps even on 120/144 Hz screens; paused while the tab is hidden
+let lastFrame = 0;
+function loop(t) {
+  requestAnimationFrame(loop);
+  if (document.hidden) return;
+  if (t - lastFrame < 15) return;   // 120 Hz displays: draw every other refresh
+  lastFrame = t;
+  stepParticles();
+}
 
 // ---------- time / run UI ----------
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function parseT(iso) { return new Date(iso.replace('Z', ':00Z')); }
 function fmtTime(iso) { return parseT(iso).toUTCString().replace(':00 GMT', ' UTC'); }
 function runLabel(iso) { const d = parseT(iso); return DAYS[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MONS[d.getUTCMonth()] + ' ' + String(d.getUTCHours()).padStart(2, '0') + 'Z'; }
+// Pacific time (PST/PDT, whichever applies on that date) for viewers who don't read Z time
+const PT_FMT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const PTZ_FMT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', timeZoneName: 'short' });
+function ptZone(d) { const p = PTZ_FMT.formatToParts(d).find(x => x.type === 'timeZoneName'); return p ? p.value.replace('PDT', 'PDT').replace('PST', 'PST') : 'PT'; }
+function fmtPacific(iso) { const d = parseT(iso); return PT_FMT.format(d).replace(',', '') + ' ' + ptZone(d); }
+function fmtZ(iso) { const d = parseT(iso); return DAYS[d.getUTCDay()] + ' ' + String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0') + 'Z'; }
 function redrawStatic() { drawShade(); drawIsobars(); drawBarbs(); }
-let loadToken = 0;
-async function setStep(i) {
-  stepIdx = i;
+let loadToken = 0, shownIdx = -1;
+function setLoading(on, text) {
+  const ld = $('loading');
+  ld.style.display = on ? 'flex' : 'none';
+  if (text) $('loadingText').textContent = text;
+  $('loadBar').classList.toggle('on', !!on);
+}
+function updateTimeText(i) {
   const st = meta.steps[i];
   $('stepLabel').textContent = '+' + st.hour + 'h';
   $('stepLabel').title = 'Day ' + (st.hour / 24).toFixed(1);
-  $('validtime').textContent = 'Valid ' + fmtTime(st.valid);
-  const tok = ++loadToken, ld = $('loading');
-  const t = setTimeout(() => ld.style.display = 'block', 150);
-  let f;
-  try { f = await loadStep(i); } finally { clearTimeout(t); if (tok === loadToken) ld.style.display = 'none'; }
-  if (tok !== loadToken) return;
-  field = f;
-  redrawStatic(); updateNotes();
-  if (i + 1 < meta.steps.length) loadStep(i + 1).catch(() => {});   // prefetch next step
+  $('validtime').innerHTML = '<div class="vtMain">' + fmtPacific(st.valid) + '</div><div class="vtSub">' + fmtTime(st.valid) + ' · forecast hour <b>+' + st.hour + 'h</b></div>';
+  updateRecCard();
 }
-let playTimer = null;
-$('play').onclick = function () {
-  if (playTimer) { clearInterval(playTimer); playTimer = null; this.textContent = '▶'; return; }
-  this.textContent = '❚❚';
-  playTimer = setInterval(() => { const n = (stepIdx + 1) % meta.steps.length; $('slider').value = n; setStep(n); }, 1200);
-};
+async function setStep(i) {
+  const prev = stepIdx;
+  stepIdx = i;
+  if (i !== prev) prefetchDir = i >= prev ? 1 : -1;
+  const st = meta.steps[i];
+  updateTimeText(i);
+  const tok = ++loadToken;
+  let cached = false;
+  try { cached = cache.has(stepKey(i)); } catch (e) {}
+  // show the loading indicator only if the frame isn't ready quickly; the previous frame stays on screen meanwhile
+  const t = cached ? null : setTimeout(() => { if (tok === loadToken) setLoading(true, 'Loading +' + st.hour + 'h…'); }, 180);
+  let f;
+  fgLoads++;
+  prefetchGen++;            // stop queueing background frames
+  try { if (!cache.has(stepKey(i))) abortBackground(); } catch (e) {}
+  try { f = await loadStep(i); }
+  catch (e) {
+    if (e && e.name === 'AbortError') { try { f = await loadStep(i); } catch (e2) { e = e2; } }
+    if (!f) { if (t) clearTimeout(t); if (tok === loadToken) { setLoading(true, 'Could not load this hour. Check your connection.'); setTimeout(() => { if (tok === loadToken) setLoading(false); }, 3000); } return; }
+  }
+  finally { fgLoads--; if (t) clearTimeout(t); }
+  if (tok !== loadToken) return;
+  setLoading(false);
+  field = f;
+  shownIdx = i;
+  redrawStatic(); updateNotes();
+  prefetchAround(i);
+}
+function stepBy(d) {
+  if (!meta) return;
+  const n = Math.min(meta.steps.length - 1, Math.max(0, stepIdx + d));
+  if (n === stepIdx) return;
+  $('slider').value = n; setStep(n);
+}
+$('prevStep').onclick = () => stepBy(-1);
+$('nextStep').onclick = () => stepBy(1);
+// playback: each frame stays on screen for a fixed time AFTER it has loaded, so slow downloads never make it skip or stutter
+let playTimer = null, playing = false;
+const PLAY_MS = 1100;
+function setPlaying(on) {
+  playing = on;
+  $('play').textContent = on ? '❚❚' : '▶';
+  $('play').setAttribute('aria-label', on ? 'Pause' : 'Play');
+  clearTimeout(playTimer);
+  if (on) playTimer = setTimeout(playTick, PLAY_MS);
+}
+async function playTick() {
+  if (!playing || !meta) return;
+  const n = (stepIdx + 1) % meta.steps.length;
+  $('slider').value = n;
+  await setStep(n);
+  if (playing) playTimer = setTimeout(playTick, PLAY_MS);
+}
+$('play').onclick = () => setPlaying(!playing);
 $('slider').oninput = e => setStep(+e.target.value);
 
 // precip period menu + notes
@@ -1047,20 +1176,25 @@ const hoverUI = (function () {
 })();
 
 // ---------- legend ----------
+function narrowLegend() { return window.innerWidth <= 760 && !document.body.classList.contains('recording'); }
 function drawLegend() {
   const c = $('legendBar'), ctx = c.getContext('2d'), ticks = $('legendTicks'), W = c.width;
   ctx.clearRect(0, 0, W, c.height); ticks.innerHTML = '';
-  const tick = (x, t) => { const s = document.createElement('span'); s.style.left = x + 'px'; s.textContent = t; ticks.appendChild(s); };
+  const tick = (x, t) => { const s = document.createElement('span'); s.style.left = (x / W * 100).toFixed(2) + '%'; s.textContent = t; ticks.appendChild(s); };
   const mode = effShade();
   $('legend').style.display = mode === 'off' ? 'none' : '';
+  const hint = $('legendHint');
+  if (hint) hint.textContent = ({ speed: 'Colours show how strong the wind is', gust: 'Strongest gusts in the period', temp: 'Air temperature near the ground',
+    precip: 'Darker / warmer colours = more rain or snow', refl: 'Simulated radar: green = light, red = heavy', msl: 'Low pressure (L) often means stormy weather',
+    mslmin: 'Lowest pressure any ensemble member shows', mslmean: 'Average pressure of all members', mslmax: 'Highest pressure any ensemble member shows' })[mode] || '';
   if (mode === 'speed' || mode === 'gust') {
     for (let x = 0; x < W; x++) { const k = Math.round(x / (W - 1) * 100); ctx.fillStyle = `rgb(${LUT[k*3]},${LUT[k*3+1]},${LUT[k*3+2]})`; ctx.fillRect(x, 0, 1, c.height); }
     const u = UNITS[settings.units], maxVal = 100 / MS2KT * u.f;
-    u.ticks.filter(t => t <= maxVal + 1e-6).forEach(t => tick(t / maxVal * W, t));
+    u.ticks.filter(t => t <= maxVal + 1e-6).forEach((t, k) => { if (narrowLegend() && k % 2 && t !== 100) return; tick(t / maxVal * W, t); });
     $('legendTitle').textContent = (mode === 'gust' ? 'Wind gust' : 'Wind speed') + ' (' + u.name + ')';
   } else if (mode === 'temp') {
     for (let x = 0; x < W; x++) { const k = Math.round(x / (W - 1) * 160); ctx.fillStyle = `rgb(${TLUT[k*3]},${TLUT[k*3+1]},${TLUT[k*3+2]})`; ctx.fillRect(x, 0, 1, c.height); }
-    if (settings.tempUnit === 'F') [-40, -20, 0, 20, 40, 60, 80, 100, 120].forEach(t => tick((t + 40) / 160 * W, t));
+    if (settings.tempUnit === 'F') [-40, -20, 0, 20, 40, 60, 80, 100, 120].forEach((t, k) => { if (narrowLegend() && k % 2) return; tick((t + 40) / 160 * W, t); });
     else [-40, -30, -20, -10, 0, 10, 20, 30, 40, 48].forEach(t => t !== 48 && tick((t * 9 / 5 + 32 + 40) / 160 * W, t));
     $('legendTitle').textContent = '2 m temperature (°' + settings.tempUnit + ')';
   } else if (mode === 'refl') {
@@ -1214,6 +1348,7 @@ async function setModel(key, keepValid) {
   showCoverage(m);
   try { localStorage.setItem('windModel', m.key); } catch (e) {}
   $('modelTitle').textContent = minfo().title;
+  const mh = $('modelHelp'); if (mh) mh.textContent = MODEL_PLAIN[m.key] || '';
   fillRuns();
   const tv = keepValid ? parseT(keepValid).getTime() : null;
   const covers = r => { const t0 = parseT(r.run).getTime(); return tv >= t0 && tv <= t0 + r.maxHour * 3600e3; };
@@ -1223,6 +1358,89 @@ async function setModel(key, keepValid) {
   await openRun(id, keepValid);
 }
 $('modelSel').onchange = e => setModel(e.target.value, meta ? meta.steps[stepIdx].valid : null);
+
+
+// ---------- recording mode, help popups, keyboard, mobile controls ----------
+function layerName() {
+  const mode = effShade();
+  const names = { speed: 'Wind speed', gust: 'Wind gusts', temp: 'Temperature', precip: 'Precipitation', refl: 'Radar (simulated)',
+    msl: 'Sea-level pressure', mslmin: 'Ensemble minimum pressure (MSLP)', mslmean: 'Ensemble mean pressure (MSLP)', mslmax: 'Ensemble maximum pressure (MSLP)', off: 'Wind flow' };
+  let t = names[mode] || '';
+  if (mode === 'precip') { const p = effPeriod(); t += p ? (p === 'total' ? ', total since run start' : ', ' + p + '-hour total') : ''; }
+  if (mode === 'speed' || mode === 'gust') t += ' (' + UNITS[settings.units].name + ')';
+  if (mode === 'temp') t += ' (°' + settings.tempUnit + ')';
+  return t;
+}
+function updateRecCard() {
+  const card = $('recCard'); if (!card || !meta) return;
+  const st = meta.steps[stepIdx]; if (!st) return;
+  const mi = minfo();
+  $('rcModel').textContent = isEnsMember() ? 'ECMWF Ensemble · Member ' + memberNum() : mi.title.replace(/ forecast$/, '');
+  $('rcLayer').textContent = layerName();
+  $('rcTime').textContent = fmtPacific(st.valid);
+  $('rcSub').textContent = fmtTime(st.valid) + ' · Forecast hour +' + st.hour;
+  const latest = MODEL && MODEL.runs[0] && MODEL.runs[0].id === meta.id;
+  $('rcRun').textContent = 'Run ' + runLabel(meta.run) + ' (' + fmtPacific(meta.run) + ')' + (latest ? ' · latest' : '');
+}
+(function uiExtras() {
+  const recBtn = $('recBtn');
+  let toastT = null;
+  function setRecording(on) {
+    document.body.classList.toggle('recording', on);
+    recBtn.setAttribute('aria-pressed', on);
+    recBtn.querySelector('.recLbl').textContent = on ? 'Exit recording' : 'Recording mode';
+    $('recCard').hidden = !on;
+    if (on) {
+      // close open menus so the view is clean
+      if (!$('settings').hidden) $('settingsBtn').click();
+      if (!$('amsBody').hidden || !$('linesBody').hidden) { $('linesBody').hidden = true; window._app.hoverUI.setOpen(false); }
+      if (!$('drawBar').hidden) $('dbClose').click();
+      updateRecCard();
+      const t = $('recToast'); t.hidden = false; t.classList.remove('fade');
+      clearTimeout(toastT); toastT = setTimeout(() => { t.classList.add('fade'); setTimeout(() => { t.hidden = true; }, 700); }, 2600);
+    }
+    try { localStorage.setItem('windRecording', on ? '1' : '0'); } catch (e) {}
+    setTimeout(() => map.invalidateSize(), 30);
+  }
+  recBtn.onclick = () => setRecording(!document.body.classList.contains('recording'));
+  try { if (new URLSearchParams(location.search).get('record') === '1') setTimeout(() => setRecording(true), 0); } catch (e) {}
+
+  const pt = $('panelToggle');
+  pt.onclick = () => {
+    const c = document.body.classList.toggle('panel-collapsed');
+    pt.setAttribute('aria-expanded', !c);
+    setTimeout(() => map.invalidateSize(), 30);
+  };
+
+  // plain-language help popups
+  const HELP = {
+    model: '<b>Forecast model</b><br>A model is a computer simulation of the atmosphere. <b>ECMWF IFS</b> and <b>AIFS</b> (AI) are global. <b>HRRR</b> and <b>RRFS</b> are very detailed models for the United States. <b>ENS</b> is the ECMWF ensemble: 50 versions of the forecast run together.',
+    run: '<b>Model run</b><br>The time the forecast was started, in UTC (Z). For example, "12Z" is 4 AM Pacific in winter. Newer runs use newer observations. Older runs are kept so you can compare.',
+    ens: '<b>Ensemble</b><br>50 forecasts, each started with slightly different conditions. <b>Min / mean / max</b> shows the lowest, average or highest sea-level pressure (MSLP) among them at each spot. <b>Individual member</b> lets you look at one of the 50 on its own.'
+  };
+  const pop = $('helpPop');
+  document.querySelectorAll('.info').forEach(b => b.addEventListener('click', e => {
+    e.preventDefault();
+    if (!pop.hidden && pop.dataset.for === b.dataset.help) { pop.hidden = true; return; }
+    pop.innerHTML = HELP[b.dataset.help] || ''; pop.dataset.for = b.dataset.help; pop.hidden = false;
+    const r = b.getBoundingClientRect();
+    pop.style.left = Math.min(r.left, window.innerWidth - pop.offsetWidth - 8) + 'px';
+    pop.style.top = (r.bottom + 6) + 'px';
+  }));
+  document.addEventListener('click', e => { if (!pop.hidden && !e.target.closest('.info') && !e.target.closest('#helpPop')) pop.hidden = true; });
+
+  document.addEventListener('keydown', e => {
+    const t = e.target, tag = t && t.tagName;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (tag === 'INPUT' && t.type !== 'checkbox') return;   // sliders and number boxes handle their own arrow keys
+    if (tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (e.key === 'p' || e.key === 'P') { recBtn.click(); e.preventDefault(); }
+    else if (e.key === 'Escape') { if (!pop.hidden) pop.hidden = true; else if (document.body.classList.contains('recording')) setRecording(false); }
+    else if (e.key === 'ArrowRight') { stepBy(1); e.preventDefault(); }
+    else if (e.key === 'ArrowLeft') { stepBy(-1); e.preventDefault(); }
+    else if (e.key === ' ' && tag !== 'BUTTON') { setPlaying(!playing); e.preventDefault(); }
+  });
+})();
 
 // ---------- start ----------
 fetch(DATA_BASE + 'index.json', { cache: 'no-cache' }).then(r => r.json()).then(async ix => {

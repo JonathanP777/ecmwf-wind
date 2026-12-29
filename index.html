@@ -2,9 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="description" content="West Coast Weather forecast maps: ECMWF, HRRR and RRFS wind, gusts, temperature, pressure, precipitation and radar.">
 <link rel="icon" href="favicon.ico">
-  <title>Weather Forecast Viewer (ECMWF, HRRR, RRFS)</title>
+<title>West Coast Weather · Forecast Maps</title>
+<link rel="preconnect" href="https://pub-797c80c27d0f42d6ad578c6ed6044be2.r2.dev" crossorigin>
+<link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+<link rel="preload" href="https://pub-797c80c27d0f42d6ad578c6ed6044be2.r2.dev/index.json" as="fetch" crossorigin>
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="vendor/leaflet-geoman.css">
 <link rel="stylesheet" href="style.css">
@@ -12,52 +17,86 @@
 <body>
 <div id="map"></div>
 
+<header id="topbar">
+  <div class="brand">
+    <svg class="brandMark" viewBox="0 0 40 40" width="34" height="34" aria-hidden="true">
+      <defs><linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs>
+      <circle cx="20" cy="20" r="19" fill="url(#bg1)"/>
+      <path d="M8 16c5-4 9 4 14 0s7-2 10 0" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M8 23c5-4 9 4 14 0s7-2 10 0" fill="none" stroke="#dbeafe" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M11 30c4-3 7 3 11 0s6-1 8 0" fill="none" stroke="#bfdbfe" stroke-width="2.4" stroke-linecap="round"/>
+    </svg>
+    <div class="brandText"><div class="brandName">West Coast Weather</div><div class="brandSub">Forecast Maps</div></div>
+  </div>
+  <div class="topActions">
+    <button id="panelToggle" class="topBtn" aria-expanded="true" aria-controls="panel" title="Show or hide the controls">☰ <span>Controls</span></button>
+    <button id="recBtn" class="topBtn recBtn" aria-pressed="false" title="Recording mode: a clean view for videos (shortcut: P)"><span class="recDot"></span><span class="recLbl">Recording mode</span></button>
+  </div>
+</header>
+
 <div id="panel">
-  <div class="titlerow"><div class="title" id="modelTitle">ECMWF forecast</div>
-    <button id="settingsBtn" aria-expanded="false" aria-controls="settings" title="Settings">⚙ Settings ▾</button></div>
-  <div class="row"><label for="modelSel">Model</label><select id="modelSel" title="Forecast model"></select></div>
-  <div class="row"><label for="runSel">Run</label><select id="runSel" title="Model run"></select></div>
-  <div class="row" id="ensViewRow" hidden>
-    <label for="ensViewSel">View</label>
-    <select id="ensViewSel" title="Ensemble view">
-      <option value="stats">Ensemble min / mean / max</option>
-      <option value="member">Individual member</option>
-    </select>
-  </div>
-  <div class="row" id="ensMemberRow" hidden>
-    <label for="ensMember">Member</label>
-    <div class="memberNav">
-      <button type="button" id="ensMemberPrev" title="Previous member">‹</button>
-      <input id="ensMember" type="number" min="1" max="50" value="1" title="Ensemble member">
-      <span id="ensMemberOf">of 50</span>
-      <button type="button" id="ensMemberNext" title="Next member">›</button>
+  <div class="titlerow"><div class="titleWrap"><div class="eyebrow">Now showing</div><div class="title" id="modelTitle">ECMWF forecast</div></div>
+    <button id="settingsBtn" aria-expanded="false" aria-controls="settings" title="Units and wind animation settings">⚙ Settings ▾</button></div>
+
+  <section class="grp">
+    <div class="grpHead">Forecast</div>
+    <div class="row"><label for="modelSel">Model <button type="button" class="info" data-help="model" aria-label="What is a model?">i</button></label><select id="modelSel" title="Forecast model"></select></div>
+    <div class="helpText" id="modelHelp"></div>
+    <div class="row"><label for="runSel">Run <button type="button" class="info" data-help="run" aria-label="What is a run?">i</button></label><select id="runSel" title="Model run"></select></div>
+    <div class="row" id="ensViewRow" hidden>
+      <label for="ensViewSel">View <button type="button" class="info" data-help="ens" aria-label="What is an ensemble?">i</button></label>
+      <select id="ensViewSel" title="Ensemble view">
+        <option value="stats">Ensemble min / mean / max</option>
+        <option value="member">Individual member</option>
+      </select>
     </div>
-  </div>
-  <div id="runinfo">Loading…</div>
-  <div id="runNote"></div>
-  <div id="validtime"></div>
-  <div class="row">
-    <button id="play" title="Play / pause">▶</button>
-    <input id="slider" type="range" min="0" max="0" value="0" step="1">
-    <span id="stepLabel">+0h</span>
-  </div>
-  <div class="row toggles">
-    <label><input type="checkbox" id="tParticles" checked> Particles</label>
-    <label><input type="checkbox" id="tBarbs" checked> Barbs</label>
-    <label><input type="checkbox" id="tIsobars"> Isobars (MSLP)</label>
-  </div>
-  <div class="row"><label for="shadeSel">Colours</label>
-    <select id="shadeSel"><option value="speed">Wind speed</option><option value="gust">Wind gust</option>
-      <option value="temp">Temperature (2 m)</option><option value="precip">Precipitation</option><option value="refl">Radar (reflectivity)</option>
-      <option value="msl">Sea-level pressure</option>
-      <option value="mslmin">Ensemble min MSLP</option><option value="mslmean">Ensemble mean MSLP</option><option value="mslmax">Ensemble max MSLP</option>
-      <option value="off">Off</option></select>
-    <span class="pcpwrap"><select id="pcpSel" title="Precipitation period">
-      <option value="1">1 h total</option>
-      <option value="3">3 h total</option><option value="6">6 h total</option><option value="24">24 h total</option>
-      <option value="total">Total since run start</option></select></span></div>
-  <div id="shadeNote"></div>
+    <div class="row" id="ensMemberRow" hidden>
+      <label for="ensMember">Member</label>
+      <div class="memberNav">
+        <button type="button" id="ensMemberPrev" title="Previous member">‹</button>
+        <input id="ensMember" type="number" min="1" max="50" value="1" title="Ensemble member">
+        <span id="ensMemberOf">of 50</span>
+        <button type="button" id="ensMemberNext" title="Next member">›</button>
+      </div>
+    </div>
+    <div id="runinfo">Loading…</div>
+    <div id="runNote"></div>
+  </section>
+
+  <section class="grp">
+    <div class="grpHead">Map layer</div>
+    <div class="row"><label for="shadeSel">Show</label>
+      <select id="shadeSel"><option value="speed">Wind speed</option><option value="gust">Wind gust</option>
+        <option value="temp">Temperature (2 m)</option><option value="precip">Precipitation</option><option value="refl">Radar (reflectivity)</option>
+        <option value="msl">Sea-level pressure</option>
+        <option value="mslmin">Ensemble min MSLP</option><option value="mslmean">Ensemble mean MSLP</option><option value="mslmax">Ensemble max MSLP</option>
+        <option value="off">Off</option></select>
+      <span class="pcpwrap"><select id="pcpSel" title="Precipitation period">
+        <option value="1">1 h total</option>
+        <option value="3">3 h total</option><option value="6">6 h total</option><option value="24">24 h total</option>
+        <option value="total">Total since run start</option></select></span></div>
+    <div id="shadeNote"></div>
+    <div class="row toggles">
+      <label title="Animated streaks that flow with the wind"><input type="checkbox" id="tParticles"> Wind flow</label>
+      <label title="Wind barbs show wind speed and direction (always in knots)"><input type="checkbox" id="tBarbs"> Barbs</label>
+      <label title="Lines of equal sea-level pressure, every 4 hPa"><input type="checkbox" id="tIsobars"> Isobars (MSLP)</label>
+    </div>
+  </section>
+
+  <section class="grp timeGrp">
+    <div class="grpHead">Forecast time</div>
+    <div id="validtime"></div>
+    <div class="row timeRow">
+      <button id="prevStep" class="stepBtn" title="Previous hour (←)" aria-label="Previous hour">‹</button>
+      <button id="play" title="Play / pause (Space)" aria-label="Play">▶</button>
+      <button id="nextStep" class="stepBtn" title="Next hour (→)" aria-label="Next hour">›</button>
+      <input id="slider" type="range" min="0" max="0" value="0" step="1" aria-label="Forecast hour">
+      <span id="stepLabel">+0h</span>
+    </div>
+  </section>
+
   <div id="settings" hidden>
+    <div class="grpHead">Units</div>
     <div class="srow"><label for="sUnits">Speed units</label>
       <select id="sUnits">
         <option value="kt">knots (kt)</option><option value="mph">mph</option>
@@ -67,6 +106,7 @@
       <select id="sTemp"><option value="F">°F</option><option value="C">°C</option></select></div>
     <div class="srow"><label for="sPrecip">Precipitation</label>
       <select id="sPrecip"><option value="in">inches (in)</option><option value="mm">millimetres (mm)</option></select></div>
+    <div class="grpHead" style="margin-top:8px">Wind animation</div>
     <div class="srow"><label for="sSpeed">Animation speed</label>
       <input type="range" id="sSpeed" min="0.05" max="1.5" step="0.05"><output id="oSpeed"></output></div>
     <div class="srow"><label for="sWidth">Line width</label>
@@ -78,12 +118,23 @@
     <div class="srow"><span></span><button id="sReset">Reset to defaults</button></div>
     <div class="snote">Saved on this device. Wind barbs always use knots.</div>
   </div>
+  <div class="panelFoot">Tip: press <kbd>P</kbd> for recording mode · <kbd>Space</kbd> play · <kbd>←</kbd> <kbd>→</kbd> step</div>
+</div>
+
+<div id="recCard" hidden>
+  <div class="rcBrand"><span class="rcDot"></span>West Coast Weather</div>
+  <div class="rcModel" id="rcModel"></div>
+  <div class="rcLayer" id="rcLayer"></div>
+  <div class="rcTime" id="rcTime"></div>
+  <div class="rcSub" id="rcSub"></div>
+  <div class="rcRun" id="rcRun"></div>
 </div>
 
 <div id="legend">
   <div class="ltitle" id="legendTitle">Wind speed (knots)</div>
   <canvas id="legendBar" width="260" height="14"></canvas>
   <div id="legendTicks"></div>
+  <div id="legendHint" class="lnote"></div>
   <div id="barbBlock">
   <div class="ltitle" style="margin-top:8px">Barbs <span class="lnote">(always in knots)</span></div>
   <canvas id="barbKey" width="260" height="46"></canvas>
@@ -176,13 +227,16 @@
 </div>
 
 <div id="tooltip"></div>
-<div id="loading">Loading forecast…</div>
+<div id="loading" role="status" aria-live="polite"><span class="spin"></span><span id="loadingText">Loading forecast…</span></div>
+<div id="loadBar" aria-hidden="true"></div>
+<div id="helpPop" hidden role="dialog"></div>
+<div id="recToast" hidden>Recording mode · press <kbd>P</kbd> or <kbd>Esc</kbd> to exit</div>
 
-<script src="vendor/leaflet.js"></script>
-<script src="vendor/leaflet-geoman.min.js"></script>
-<script src="config.js"></script>
-<script src="app.js"></script>
-<script src="lines.js"></script>
-<script src="draw.js"></script>
+<script defer src="vendor/leaflet.js"></script>
+<script defer src="vendor/leaflet-geoman.min.js"></script>
+<script defer src="config.js"></script>
+<script defer src="app.js"></script>
+<script defer src="lines.js"></script>
+<script defer src="draw.js"></script>
 </body>
 </html>
