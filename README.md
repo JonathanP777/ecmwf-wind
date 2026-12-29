@@ -75,7 +75,7 @@ model doesn't have are greyed out in its menus.
 | Wind gust | `10fg` (max previous 1 h to +90 h, previous 6 h after +144 h), `10fg3` (previous 3 h, +93…+144 h) | none at +0 h |
 | Temperature (2 m) | `2t` | °F (default) or °C |
 | Precipitation | `tp` (accumulated from run start) | 3 h (only to +144 h), 6 h (from +6 h), 24 h (from +24 h) totals by differencing, or total since run start. 1 h isn't possible: ECMWF's free data is 3-hourly at best. Inches (default) or mm |
-| Isobars (overlay) | `msl` | every 2 hPa, with bolder labelled lines every 4 hPa and thin unlabelled lines between them, plus H/L centres; can be combined with any colour layer |
+| Isobars (overlay) | `msl` | every 2 hPa, with bolder labelled lines every 4 hPa and thin unlabelled lines between them, plus H/L centres; can be combined with any colour layer; generated in the browser from the same pressure grid as the pressure shading, H/L centres and readouts |
 
 **HRRR / RRFS** (fields fetched from the NOAA GRIB2 files with `.idx` byte ranges, so only these
 ~7 fields are downloaded, not the whole ~100 MB file):

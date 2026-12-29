@@ -12,11 +12,11 @@ const { map, hoverUI } = window._app;
 const LAYERS = [
   { k: 'grid',      name: 'Lat/lon grid',       kind: 'grid',  def: { on: false, color: '#ffffff', width: 0.6, opacity: 0.35, dash: 'dotted' } },
   { k: 'rivers',    name: 'Rivers',             src: 'vendor/lines/rivers.json',      def: { on: false, color: '#4a9be0', width: 0.7, opacity: 0.6, dash: 'solid' } },
-  { k: 'lakes',     name: 'Lakes',              src: 'vendor/lines/lakes.json',       def: { on: false, color: '#6db8f0', width: 0.8, opacity: 0.7, dash: 'solid' } },
-  { k: 'counties',  name: 'US counties',        src: 'vendor/lines/us_counties.json', minZoom: 5, def: { on: false, color: '#9a9a9a', width: 0.6, opacity: 0.6, dash: 'solid' } },
-  { k: 'states',    name: 'States / provinces', src: 'vendor/lines/admin1.json',      def: { on: true, color: '#a6a6a6', width: 0.6, opacity: 0.5, dash: 'solid' } },
-  { k: 'countries', name: 'Country borders',    src: 'vendor/borders.geojson',        def: { on: true, color: '#bbbbbb', width: 0.7, opacity: 0.55, dash: 'dashed' } },
-  { k: 'coast',     name: 'Coastlines',         src: 'vendor/coast.geojson',          def: { on: true, color: '#e8e8e8', width: 1, opacity: 0.75, dash: 'solid' } },
+  { k: 'lakes',     name: 'Lakes',              src: 'vendor/lines/lakes.json',       def: { on: false, color: '#a5dcff', width: 0.9, opacity: 0.9, dash: 'solid' } },
+  { k: 'counties',  name: 'US counties',        src: 'vendor/lines/us_counties.json', minZoom: 5, def: { on: false, color: '#e6e6e6', width: 0.5, opacity: 0.55, dash: 'solid' } },
+  { k: 'states',    name: 'States / provinces', src: 'vendor/lines/admin1.json',      def: { on: true, color: '#f4f4f4', width: 1.3, opacity: 0.95, dash: 'solid' } },
+  { k: 'countries', name: 'Country borders',    src: 'vendor/borders.geojson',        def: { on: true, color: '#ffffff', width: 2.1, opacity: 1, dash: 'solid' } },
+  { k: 'coast',     name: 'Coastlines',         src: 'vendor/coast.geojson',          def: { on: true, color: '#ffffff', width: 2.1, opacity: 1, dash: 'solid' } },
   { k: 'cities',    name: 'City names',         kind: 'cities', src: 'vendor/lines/cities.json', def: { on: true, color: '#ffffff', width: 1, opacity: 0.9, dash: 'solid' } }
 ];
 const UI_ORDER = ['coast', 'countries', 'states', 'counties', 'lakes', 'rivers', 'cities', 'grid'];
@@ -27,7 +27,7 @@ const byKey = {}; LAYERS.forEach(L_ => byKey[L_.k] = L_);
 
 // ---------- settings ----------
 function defaults() {
-  const o = Object.assign({}, GEN_DEF, { layers: {} });
+  const o = Object.assign({}, GEN_DEF, { styleVersion: 2, layers: {} });
   LAYERS.forEach(l => o.layers[l.k] = Object.assign({}, l.def));
   return o;
 }
@@ -46,7 +46,30 @@ try {
   });
   if ('bmLabels' in saved) setTimeout(save, 0);   // drop the old basemap-labels setting
 } catch (e) {}
+// One-time upgrade of unchanged old defaults; keep custom styles and visibility choices.
+const OLD_DEFAULTS = {
+  lakes:     { color: '#6db8f0', width: 0.8, opacity: 0.7 },
+  counties:  { color: '#9a9a9a', width: 0.6, opacity: 0.6 },
+  states:    { color: '#a6a6a6', width: 0.6, opacity: 0.5 },
+  countries: { color: '#bbbbbb', width: 0.7, opacity: 0.55, dash: 'dashed' },
+  coast:     { color: '#e8e8e8', width: 1, opacity: 0.75 }
+};
+cfg.styleVersion = 2;
+let migrateSave = false;
+try {
+  const saved = JSON.parse(localStorage.getItem('windLines') || 'null');
+  if (saved && saved.styleVersion !== 2) {
+    const upgraded = defaults();
+    for (const k in OLD_DEFAULTS) for (const prop in OLD_DEFAULTS[k]) {
+      const old = saved.layers && saved.layers[k] && saved.layers[k][prop];
+      const same = prop === 'color' && typeof old === 'string' ? old.toLowerCase() === OLD_DEFAULTS[k][prop] : old === OLD_DEFAULTS[k][prop];
+      if (same) cfg.layers[k][prop] = upgraded.layers[k][prop];
+    }
+    migrateSave = true;
+  }
+} catch (e) {}
 function save() { try { localStorage.setItem('windLines', JSON.stringify(cfg)); } catch (e) {} }
+if (migrateSave) save();
 
 // ---------- data loading (lazy: a file is fetched the first time its layer is switched on) ----------
 function decode(j) {   // -> array of [[lat,lng],...]
@@ -74,13 +97,49 @@ function bucket(lines) {
   return [...b.values()];
 }
 const renderer = L.canvas({ pane: 'coast', padding: 0.3 });
+// Contrasting casing keeps geographic lines visible over every shaded layer.
+// Reuse Leaflet's existing path, so saved images include the same casing.
+const fillStroke = renderer._fillStroke;
+renderer._fillStroke = function (ctx, layer) {
+  const o = layer.options;
+  if (o.casing && o.stroke !== false && o.weight) {
+    ctx.save();
+    ctx.setLineDash(o._dashArray || []);
+    ctx.globalAlpha = Math.min(1, o.opacity * o.casingOpacity);
+    ctx.lineWidth = o.weight + o.casingWidth;
+    ctx.strokeStyle = o.casing;
+    ctx.lineCap = o.lineCap === 'round' ? 'round' : 'butt';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    ctx.restore();
+  }
+  return fillStroke.call(this, ctx, layer);
+};
 const state = {};   // k -> { loading, group, data }
 function dashArray(c) {
   const w = Math.max(c.width, 0.5);
   return c.dash === 'dashed' ? [Math.max(3, 4 * w), Math.max(2.5, 3 * w)].map(v => v.toFixed(1)).join(' ')
        : c.dash === 'dotted' ? [Math.max(0.8, w), Math.max(2.5, 2.6 * w)].map(v => v.toFixed(1)).join(' ') : null;
 }
-function styleOf(k) { const c = cfg.layers[k]; return { color: c.color, weight: c.width, opacity: c.opacity, dashArray: dashArray(c), lineCap: c.dash === 'dotted' ? 'round' : 'butt', interactive: false }; }
+function styleOf(k) {
+  const c = cfg.layers[k];
+  const st = { color: c.color, weight: c.width, opacity: c.opacity, dashArray: dashArray(c), lineCap: c.dash === 'dotted' ? 'round' : 'butt', interactive: false };
+  const casing = { coast: [2.8, .88], countries: [2.8, .88], states: [2.0, .78], counties: [1.0, .55], lakes: [1.5, .72] }[k];
+  if (casing) {
+    const n = parseInt(c.color.slice(1), 16);
+    const lum = .299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255);
+    st.casing = lum < 115 ? '#ffffff' : '#10131a';
+    st.casingWidth = casing[0];
+    st.casingOpacity = casing[1];
+    st.lineJoin = 'round';
+      // Wide views use slightly thinner outlines, preserving the border hierarchy
+    // and the relative settings chosen in the Borders menu.
+    const z = map.getZoom(), scale = z <= 2 ? 0.72 : z === 3 ? 0.82 : z === 4 ? 0.92 : 1;
+    st.weight *= scale;
+    st.casingWidth *= scale;
+  }
+  return st;
+}
 function load(l) {
   const st = state[l.k] || (state[l.k] = {});
   if (st.loading) return st.loading;
@@ -173,6 +232,14 @@ function drawOverlay() {
 map.on('moveend zoomend resize viewreset', drawOverlay);
 let zoomVis = '';
 function zoomKey() { return LAYERS.filter(l => l.minZoom).map(l => visible(l) ? 1 : 0).join(''); }
+let borderZoom = map.getZoom();
+map.on('zoomend', () => {
+  const z = map.getZoom();
+  if (z !== borderZoom) {
+    borderZoom = z;
+    ['coast', 'countries', 'states', 'counties', 'lakes'].forEach(restyleLayer);
+  }
+});
 map.on('zoomend', () => { const zk = zoomKey(); if (zk !== zoomVis) { zoomVis = zk; applyLines(); } else syncNotes(); });
 
 // ---------- basemap + stacking ----------

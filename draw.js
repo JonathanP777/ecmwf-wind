@@ -435,6 +435,7 @@ function paneZ(el) {
 }
 function opacityOf(el) { let o = 1; for (let e = el; e && e !== mc.parentElement; e = e.parentElement) o *= +getComputedStyle(e).opacity; return o; }
 async function renderPNG(withTiles) {
+  if (window._app && window._app.finishPressureIsobars) { window._app.finishPressureIsobars(); window._app.drawIsobars(); }
   const MR = mc.getBoundingClientRect(), W = Math.round(MR.width), H = Math.round(MR.height), dpr = Math.min(2, window.devicePixelRatio || 1);
   const cv = document.createElement('canvas'); cv.width = W * dpr; cv.height = H * dpr;
   const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr); ctx.fillStyle = '#0b0d12'; ctx.fillRect(0, 0, W, H);

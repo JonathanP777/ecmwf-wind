@@ -403,3 +403,182 @@ body.recording #legend.msl-legend #legendTicks span.mslTickLower::before{height:
  #legend.msl-legend #legendTicks span.mslTickLower,body.recording #legend.msl-legend #legendTicks span.mslTickLower{top:17px}
  #legend.msl-legend #legendTicks span.mslTickLower::before,body.recording #legend.msl-legend #legendTicks span.mslTickLower::before{height:16px}
 }
+
+/* ---------- compact controls and legend ---------- */
+@media (min-width:761px){
+  body:not(.recording) #panel{width:300px;padding:8px 10px 7px;border-radius:11px;font-size:12px;left:50px;top:calc(var(--topbar) + 8px)}
+  body:not(.recording) #panel .titlerow{padding-bottom:5px}
+  body:not(.recording) #panel .eyebrow{font-size:9.5px}
+  body:not(.recording) #panel .title{font-size:15px;margin-top:0;line-height:1.2}
+  body:not(.recording) #settingsBtn{padding:3px 7px;font-size:11.5px}
+  body:not(.recording) #panel .grp{padding:5px 0 4px}
+  body:not(.recording) #panel .grpHead{font-size:9.5px;margin-bottom:2px}
+  body:not(.recording) #panel .row{margin-top:3px;gap:5px}
+  body:not(.recording) #panel .row>label{min-width:48px;font-size:11.5px}
+  body:not(.recording) #panel select{padding-top:3px;padding-bottom:3px;padding-left:7px;font-size:11.5px;border-radius:6px}
+  body:not(.recording) #pcpSel{max-width:92px}
+  body:not(.recording) #panel .helpText{font-size:10.5px;line-height:1.25;margin:2px 0 0 53px}
+  body:not(.recording) #runinfo{font-size:11px;margin-top:3px}
+  body:not(.recording) #runNote{font-size:10.5px}
+  body:not(.recording) #panel .toggles{gap:4px;margin-top:5px}
+  body:not(.recording) #panel .toggles label{padding:2px 7px;gap:4px;font-size:11.5px}
+  body:not(.recording) #validtime{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:1px 6px;margin:1px 0 3px}
+  body:not(.recording) #validtime .vtMain{font-size:15px;line-height:1.2}
+  body:not(.recording) #validtime .vtSub{font-size:10.5px;margin-top:0}
+  body:not(.recording) #play,body:not(.recording) .stepBtn{width:28px;height:24px;border-radius:6px}
+  body:not(.recording) .stepBtn{font-size:17px}
+  body:not(.recording) #slider{height:18px}
+  body:not(.recording) #stepLabel{min-width:34px;font-size:11.5px}
+  body:not(.recording) .panelFoot{margin-top:4px;padding-top:4px;font-size:10px}
+  body:not(.recording) #panel .memberNav button{width:27px;height:23px}
+  body:not(.recording) #ensMember{padding:2px;font-size:12px}
+  body:not(.recording) #panel .srow{grid-template-columns:90px 1fr 42px;margin:4px 0}
+  body:not(.recording) #panel .srow select{font-size:11.5px}
+}
+
+body #legend{--lw:224px;--bw:224px;padding:6px 9px 6px;border-radius:9px;font-size:10.5px;line-height:1.2;box-sizing:border-box;max-width:calc(100vw - 16px)}
+body #legend.msl-legend{--lw:290px;--bw:290px}
+body #legend .ltitle{font-size:11.5px;line-height:1.25;margin-bottom:3px}
+#legendBar,body #legend.msl-legend #legendBar,
+#legendTicks,body #legend.msl-legend #legendTicks{width:var(--lw)}
+#legendBar{height:10px;border-radius:3px}
+#legendTicks{height:13px;margin-top:1px;font-size:10px;line-height:12px}
+#legendTicks span{white-space:nowrap}
+body #legendHint{font-size:10.5px;margin-top:0}
+#legend #barbBlock .ltitle{margin-top:4px!important;margin-bottom:1px!important;font-size:10.5px}
+#barbKey{display:block;width:var(--bw);height:25px}
+#legend.msl-legend #legendTicks{height:26px}
+#legend.msl-legend #legendTicks span{top:3px;line-height:11px}
+#legend.msl-legend #legendTicks span::before{top:-3px;height:3px}
+#legend.msl-legend #legendTicks span.mslTickLower{top:14px}
+#legend.msl-legend #legendTicks span.mslTickLower::before{top:-14px;height:14px}
+
+/* ---------- compact recording mode ---------- */
+body #recCard{top:14px;left:16px;width:max-content;min-width:0;max-width:min(680px,calc(100vw - 32px));
+ display:grid;grid-template-columns:auto auto;column-gap:12px;padding:8px 14px 9px 12px;border-left-width:3px;border-radius:10px;
+ box-shadow:0 6px 20px rgba(0,0,0,.35);line-height:1.2}
+body #recCard[hidden]{display:none}
+body #recCard > div{grid-column:1 / -1}
+body #recCard .rcBrand{font-size:11.5px;letter-spacing:.1em;gap:6px;min-height:16px}
+#recCard:has(#recExit:hover) .rcBrand{padding-right:0}
+.rcDot{width:7px;height:7px}
+body #recCard .rcModel{font-size:21px;margin-top:3px;line-height:1.15}
+body #recCard .rcLayer{font-size:15px;margin-top:1px}
+body #recCard .rcTime{font-size:20px;margin-top:4px;line-height:1.15}
+body #recCard .rcSub,body #recCard .rcRun{grid-column:auto;margin-top:3px;font-size:13px}
+body #recCard .rcSub{grid-column:1;color:#dce4ef}
+body #recCard .rcRun{grid-column:2;justify-self:end;color:#c0cad9}
+body.recording #recExit{top:5px;right:7px;padding:2px 6px;font-size:11px;border-radius:6px}
+
+body.recording #panel{bottom:var(--layout-bottom,26px);width:min(700px,48vw);padding:7px 12px;border-radius:12px}
+body.recording #play,body.recording .stepBtn{width:32px;height:30px;font-size:13px;border-radius:8px}
+body.recording .stepBtn{font-size:20px}
+body.recording #slider{height:24px}
+body.recording #stepLabel{font-size:15px;min-width:44px}
+
+body.recording #legend,body.recording #legend.msl-legend{--lw:270px;--bw:270px;bottom:var(--layout-bottom,26px);right:16px;
+ padding:8px 11px 7px;border-radius:10px;font-size:12px}
+body.recording #legend.msl-legend{--lw:350px;--bw:350px}
+body.recording #legend .ltitle{font-size:14px;margin-bottom:4px}
+body.recording #legendBar,body.recording #legend.msl-legend #legendBar{width:var(--lw);height:12px;border-radius:3px}
+body.recording #legendTicks,body.recording #legend.msl-legend #legendTicks{width:var(--lw);font-size:12px}
+body.recording #legendTicks{height:16px;line-height:15px}
+body.recording #legendHint{font-size:12px}
+body.recording #legend #barbBlock .ltitle{font-size:12.5px;margin-top:5px!important}
+body.recording #barbKey{width:var(--bw);height:31px}
+body.recording #legend.msl-legend #legendTicks{height:31px}
+body.recording #legend.msl-legend #legendTicks span{top:3px;line-height:13px}
+body.recording #legend.msl-legend #legendTicks span.mslTickLower{top:17px}
+body.recording #legend.msl-legend #legendTicks span.mslTickLower::before{top:-17px;height:17px}
+
+@media (min-width:761px) and (max-width:1400px){
+ body.recording #recCard{top:10px;left:12px;padding:6px 11px 7px 10px;column-gap:10px}
+ body.recording #recCard .rcBrand{font-size:10.5px}
+ body.recording #recCard .rcModel{font-size:17px;margin-top:1px}
+ body.recording #recCard .rcLayer{font-size:13px;margin-top:0}
+ body.recording #recCard .rcTime{font-size:16px;margin-top:3px}
+ body.recording #recCard .rcSub,body.recording #recCard .rcRun{font-size:11.5px;margin-top:2px}
+ body.recording #legend,body.recording #legend.msl-legend{--lw:240px;--bw:240px;right:12px;padding:6px 9px;font-size:11px}
+ body.recording #legend.msl-legend{--lw:300px;--bw:300px}
+ body.recording #legend .ltitle{font-size:12px;margin-bottom:3px}
+ body.recording #legendBar,body.recording #legend.msl-legend #legendBar{height:10px}
+ body.recording #legendTicks,body.recording #legend.msl-legend #legendTicks{font-size:10.5px}
+ body.recording #legendHint{font-size:11px}
+ body.recording #legend #barbBlock .ltitle{font-size:11px;margin-top:4px!important}
+ body.recording #barbKey{height:26px}
+ body.recording #legend.msl-legend #legendTicks{height:27px}
+ body.recording #legend.msl-legend #legendTicks span{line-height:12px}
+ body.recording #legend.msl-legend #legendTicks span.mslTickLower{top:15px}
+ body.recording #legend.msl-legend #legendTicks span.mslTickLower::before{top:-15px;height:15px}
+}
+
+@media (max-width:760px){
+ body:not(.recording) #panel{padding:8px 10px 7px;font-size:12px}
+ body:not(.recording) #panel .titlerow{padding-bottom:5px}
+ body:not(.recording) #panel .title{font-size:14px}
+ body:not(.recording) #panel .grp{padding:5px 0 4px}
+ body:not(.recording) #panel .row{margin-top:3px}
+ body:not(.recording) #validtime .vtMain{font-size:15px}
+ body:not(.recording) #panel select{padding-top:4px;padding-bottom:4px}
+ body:not(.recording) #panel .helpText{line-height:1.25;margin-top:2px}
+
+ body #legend,body.recording #legend{--lw:min(230px,calc(100vw - 36px));--bw:min(230px,calc(100vw - 36px));right:8px;padding:6px 8px;font-size:10.5px;border-radius:9px}
+ body #legend.msl-legend,body.recording #legend.msl-legend{--lw:min(260px,calc(100vw - 36px));--bw:min(260px,calc(100vw - 36px))}
+ body #legend .ltitle,body.recording #legend .ltitle{font-size:11.5px;margin-bottom:3px}
+ body #legendBar,body.recording #legendBar,body.recording #legend.msl-legend #legendBar{height:9px}
+ #legendTicks,body.recording #legendTicks,body #legend.msl-legend #legendTicks,body.recording #legend.msl-legend #legendTicks{font-size:9.5px}
+ body #legendHint,body.recording #legendHint{font-size:10px}
+ body #legend #barbBlock .ltitle,body.recording #legend #barbBlock .ltitle{font-size:10.5px;margin-top:3px!important}
+ body #barbKey,body.recording #barbKey{width:var(--bw);height:24px}
+ #legend.msl-legend #legendTicks,body.recording #legend.msl-legend #legendTicks{height:25px}
+ #legend.msl-legend #legendTicks span,body.recording #legend.msl-legend #legendTicks span{top:3px;line-height:11px}
+ #legend.msl-legend #legendTicks span.mslTickLower,body.recording #legend.msl-legend #legendTicks span.mslTickLower{top:14px}
+ #legend.msl-legend #legendTicks span.mslTickLower::before,body.recording #legend.msl-legend #legendTicks span.mslTickLower::before{top:-14px;height:14px}
+
+ body #recCard,body.recording #recCard{top:8px;left:8px;right:auto;width:max-content;min-width:0;max-width:calc(100vw - 16px);padding:6px 10px 7px;column-gap:10px}
+ body #recCard .rcBrand,body.recording #recCard .rcBrand{font-size:10px;padding-right:42px}
+ body #recCard .rcModel{font-size:16px;margin-top:1px}
+ body #recCard .rcLayer{font-size:12.5px;margin-top:0}
+ body #recCard .rcTime{font-size:15px;margin-top:3px}
+ body #recCard .rcSub,body #recCard .rcRun{font-size:11px;margin-top:2px}
+ body.recording #panel{padding:6px 8px;border-radius:12px}
+}
+
+/* Dynamic placement keeps the lower overlays separate on every screen. */
+body #legend.layout-positioned,body.recording #legend.layout-positioned{bottom:var(--layout-legend-bottom,26px)}
+body:not(.recording) #panel.layout-limited{max-height:var(--layout-panel-height)}
+body #ams.layout-positioned{bottom:var(--layout-ams-bottom,26px)}
+body #drawBar.layout-positioned{bottom:var(--layout-draw-bottom,64px)}
+body #tooltip.layout-tooltip{max-width:calc(100vw - 12px)}
+
+/* Keep the recording timeline full width on phones. */
+@media (max-width:760px){
+ body.recording #panel{width:auto;left:8px;right:8px;transform:none;bottom:var(--layout-bottom,10px);padding:6px 8px}
+ body.recording #panel .timeRow{gap:5px}
+}
+
+/* Compact normal-mode title and notes on short desktop screens. */
+body:not(.recording) #panel .titleWrap{min-width:0}
+@media (min-width:761px) and (max-height:650px){
+ body:not(.recording) #panel{width:320px}
+ body:not(.recording) #panel .eyebrow,
+ body:not(.recording) #panel .grpHead{display:none}
+ body:not(.recording) #panel .helpText{display:none}
+ body:not(.recording) #panel .grp{padding:4px 0}
+ body:not(.recording) #panel .title{font-size:14px}
+}
+
+/* Centre pressure endpoint labels and give them room beside the colour bar. */
+body #legend.msl-legend #legendBar,
+body #legend.msl-legend #legendTicks,
+body #legend.msl-legend #barbKey{margin-left:8px;margin-right:8px}
+#legend.msl-legend #legendTicks span.tickStart,
+#legend.msl-legend #legendTicks span.tickEnd{transform:translateX(-50%)}
+#legend.msl-legend #legendTicks span.tickStart::before{left:50%;right:auto}
+#legend.msl-legend #legendTicks span.tickEnd::before{left:50%;right:auto}
+#legend.msl-legend #barbKey{width:var(--bw)}
+
+/* Keep the temporary recording hint clear of the title card on narrow screens. */
+@media (max-width:1400px){
+ #recToast{top:auto;bottom:calc(var(--layout-bottom,26px) + 62px)}
+}

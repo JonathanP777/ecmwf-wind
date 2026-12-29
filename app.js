@@ -279,19 +279,158 @@ function sampleGust(lat, lon) {
   const c = cell(lat, lon); return c ? lin(bil(field.wind, c, 2), s.gMin, s.gMax) : null;
 }
 function sampleTemp(lat, lon) { const c = cell(lat, lon); return c ? lin(bil(field.met, c, 0), field.st.tMin, field.st.tMax) : null; }
+// A single lightly smoothed pressure grid is shared by colours, isobars, centres and readouts.
+// Smoothing at full resolution removes small 8-bit steps while preserving pressure centres.
+const pressureCache = [];
+function pressureGrid(f, channel) {
+  if (!f) return null;
+  let px, ch, lo, hi;
+  if (f.ens) {
+    ch = channel == null ? 0 : channel;
+    px = f.ens; lo = f.st.pLo != null ? f.st.pLo : 870; hi = f.st.pHi != null ? f.st.pHi : 1080;
+  } else if (f.met) {
+    ch = 1; px = f.met; lo = f.st.pMin; hi = f.st.pMax;
+  } else if (f.wind && f.key.includes(':m')) {
+    ch = 3; px = f.wind; const g0 = f.grid || meta;
+    lo = g0.pLo != null ? g0.pLo : 870; hi = g0.pHi != null ? g0.pHi : 1080;
+  } else return null;
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+  const cache = f.pressureGrids || (f.pressureGrids = {});
+  if (cache[ch]) return cache[ch];
+
+  const g = f.grid || meta, W = f.w, H = f.h;
+  const regional = g.global === false, scale = (hi - lo) / 255;
+  let z = new Float32Array(W * H);
+  for (let k = 0, o = 0; k < z.length; k++, o += 4) {
+    z[k] = g.masked && f.wind && !f.wind[o + 3] ? NaN : lo + px[o + ch] * scale;
+  }
+
+  // Sliding averages run in linear time even on the high-resolution grids.
+  // Horizontal pass; vertical pass accumulates whole rows for better memory access.
+  function blur(src, horizontal, radius) {
+    if (radius <= 0) return src;
+    const dst = new Float32Array(src.length);
+    if (!g.masked || !f.wind) {
+      if (horizontal) {
+        const count = 2 * radius + 1;
+        for (let j = 0; j < H; j++) {
+          const base = j * W;
+          let sum = 0;
+          for (let q = -radius; q <= radius; q++) {
+            const x = regional ? Math.max(0, Math.min(W - 1, q)) : (q + W) % W;
+            sum += src[base + x];
+          }
+          for (let i = 0; i < W; i++) {
+            dst[base + i] = sum / count;
+            let enter = i + radius + 1, leave = i - radius;
+            if (enter >= W) enter = regional ? W - 1 : enter - W;
+            if (leave < 0) leave = regional ? 0 : leave + W;
+            sum += src[base + enter] - src[base + leave];
+          }
+        }
+        return dst;
+      }
+      const sums = new Float64Array(W), count = 2 * radius + 1;
+      for (let q = -radius; q <= radius; q++) {
+        const y = Math.max(0, Math.min(H - 1, q)), base = y * W;
+        for (let i = 0; i < W; i++) sums[i] += src[base + i];
+      }
+      for (let j = 0; j < H; j++) {
+        const base = j * W;
+        const enter = Math.min(H - 1, j + radius + 1) * W;
+        const leave = Math.max(0, j - radius) * W;
+        for (let i = 0; i < W; i++) {
+          dst[base + i] = sums[i] / count;
+          sums[i] += src[enter + i] - src[leave + i];
+        }
+      }
+      return dst;
+    }
+    // Regional edges: ignore masked cells and preserve the model boundary.
+    {
+      const sums = new Float64Array(W), counts = new Int32Array(W);
+      if (horizontal) {
+        for (let j = 0; j < H; j++) {
+          const base = j * W;
+          let sum = 0, count = 0;
+          for (let q = 0; q <= Math.min(W - 1, radius); q++) {
+            const v = src[base + q]; if (v === v) { sum += v; count++; }
+          }
+          for (let i = 0; i < W; i++) {
+            const k = base + i;
+            dst[k] = src[k] === src[k] && count ? sum / count : NaN;
+            const enter = i + radius + 1, leave = i - radius;
+            if (enter < W) { const v = src[base + enter]; if (v === v) { sum += v; count++; } }
+            if (leave >= 0) { const v = src[base + leave]; if (v === v) { sum -= v; count--; } }
+          }
+        }
+      } else {
+        for (let q = 0; q <= Math.min(H - 1, radius); q++) {
+          for (let i = 0; i < W; i++) {
+            const v = src[q * W + i]; if (v === v) { sums[i] += v; counts[i]++; }
+          }
+        }
+        for (let j = 0; j < H; j++) {
+          const base = j * W, enter = j + radius + 1, leave = j - radius;
+          for (let i = 0; i < W; i++) {
+            const k = base + i;
+            dst[k] = src[k] === src[k] && counts[i] ? sums[i] / counts[i] : NaN;
+            if (enter < H) { const v = src[enter * W + i]; if (v === v) { sums[i] += v; counts[i]++; } }
+            if (leave >= 0) { const v = src[leave * W + i]; if (v === v) { sums[i] -= v; counts[i]--; } }
+          }
+        }
+      }
+      return dst;
+    }
+  }
+  if (!regional && g.dlon >= 0.5) {
+    // Weighted 1-2-1 filter for the coarser grids.
+    const smooth3 = (src, horizontal) => {
+      const dst = new Float32Array(src.length);
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+        const k = j * W + i, v = src[k];
+        if (v !== v) { dst[k] = NaN; continue; }
+        const a = horizontal ? src[j * W + (i + W - 1) % W] : src[Math.max(0, j - 1) * W + i];
+        const b = horizontal ? src[j * W + (i + 1) % W] : src[Math.min(H - 1, j + 1) * W + i];
+        let sum = 2 * v, n = 2;
+        if (a === a) { sum += a; n++; }
+        if (b === b) { sum += b; n++; }
+        dst[k] = sum / n;
+      }
+      return dst;
+    };
+    z = smooth3(smooth3(z, true), false);
+  } else {
+    const rx = Math.max(1, Math.round((regional ? 0.16 : 0.3) / g.dlon));
+    const ry = Math.max(1, Math.round((regional ? 0.12 : 0.3) / g.dlat));
+    for (let pass = 0; pass < 2; pass++) {
+      z = blur(z, true, rx);
+      z = blur(z, false, ry);
+    }
+  }
+  cache[ch] = z;
+  pressureCache.push({ f, ch });
+  while (pressureCache.length > 8) {
+    const old = pressureCache.shift();
+    if (old.f.pressureGrids) delete old.f.pressureGrids[old.ch];
+  }
+  return z;
+}
+function pressureBil(z, c) {
+  const a = z[c[0] >> 2], b = z[c[1] >> 2], d = z[c[2] >> 2], e = z[c[3] >> 2];
+  return a * c[4] + b * c[5] + d * c[6] + e * c[7];
+}
+
 function sampleEns(lat, lon, ch) {
   const c = cell(lat, lon); if (!c || !field.ens) return null;
-  const lo = field.st.pLo != null ? field.st.pLo : 870, hi = field.st.pHi != null ? field.st.pHi : 1080;
-  return lin(bil(field.ens, c, ch), lo, hi);
+  const z = pressureGrid(field, ch);
+  return z ? pressureBil(z, c) : null;
 }
 function samplePres(lat, lon) {
-  if (isEnsMember()) {
-    const c = cell(lat, lon); if (!c || !field.wind) return null;
-    const lo = (meta && meta.pLo != null) ? meta.pLo : 870, hi = (meta && meta.pHi != null) ? meta.pHi : 1080;
-    return lin(bil(field.wind, c, 3), lo, hi);
-  }
+  const c = cell(lat, lon); if (!c) return null;
   if (isEnsStats()) return sampleEns(lat, lon, ({ mslmin: 0, mslmean: 1, mslmax: 2 })[effShade()] || 0);
-  const c = cell(lat, lon); return c && field.met ? lin(bil(field.met, c, 1), field.st.pMin, field.st.pMax) : null;
+  const z = pressureGrid(field);
+  return z ? pressureBil(z, c) : null;
 }
 function sampleAcc(lat, lon) { const c = cell(lat, lon); return c ? sq(bil(field.met, c, 2), field.st.aMax) : null; }
 const PCH = { '1': [1, 'r1Max', 'rad'], '3': [0, 'r3Max', 'pcp'], '6': [1, 'r6Max', 'pcp'], '24': [2, 'r24Max', 'pcp'] };
@@ -472,7 +611,7 @@ function drawShade() {
       } else if (mode === 'msl' || ENS_SHADES.includes(mode)) {
         const hpa = mode === 'msl' ? samplePres(lat, lon) : sampleEns(lat, lon, mode === 'mslmin' ? 0 : mode === 'mslmean' ? 1 : 2);
         if (hpa === null) continue;
-        [r, gg, b] = mslBand(hpa); a = 230;
+        [r, gg, b] = mslBand(hpa); a = 212;
       } else {
         const mm = samplePcp(lat, lon, period); if (mm === null) continue;
         const k = pIndex(mm, thr); if (k < 0) continue;
@@ -556,12 +695,47 @@ function drawBarbs() {
   }
 }
 
-// Existing runs store 4 hPa isobars. Build the intermediate 2 hPa lines in the browser
-// from the already-loaded pressure grid, so older runs work too and no storage is added.
-function intermediateIsobars(f) {
+// All contours and centre values come from the same decoded grid as shading and pins.
+// Stored files only suggest where to look for H/L centres; this also fixes older runs.
+function pressureIsobars(f) {
   const iso = f.iso;
-  if (iso.intermediate) return iso.intermediate;
   const g = f.grid || meta, W0 = f.w, H0 = f.h;
+  // Trace only the visible area plus a margin, at the full resolution of the pressure grid.
+  const view = map.getBounds();
+  const regionFor = pad => {
+    const dx = (view.getEast() - view.getWest()) * pad;
+    const dy = (view.getNorth() - view.getSouth()) * pad;
+    const west = view.getWest() - dx, east = view.getEast() + dx;
+    const north = view.getNorth() + dy, south = view.getSouth() - dy;
+    const y0 = Math.max(0, Math.floor((g.lat0 - north) / g.dlat) - 1);
+    const y1 = Math.min(H0 - 2, Math.floor((g.lat0 - south) / g.dlat) + 1);
+    let x0 = Math.floor((west - g.lon0) / g.dlon) - 1;
+    let x1 = Math.floor((east - g.lon0) / g.dlon) + 1;
+    let fullX = false;
+    if (g.global === false) {
+      x0 = Math.max(0, x0); x1 = Math.min(W0 - 2, x1);
+    } else if (x1 - x0 + 1 >= W0) {
+      fullX = true; x0 = 0; x1 = W0 - 1;
+    } else {
+      const shift = Math.floor(x0 / W0) * W0;
+      x0 -= shift; x1 -= shift;
+    }
+    return { y0, y1, x0, x1, fullX };
+  };
+  const visibleRegion = regionFor(0);
+  if (iso.pressureLines) {
+    const c = iso.region, v = visibleRegion;
+    if (v.y0 >= c.y0 && v.y1 <= c.y1) {
+      if (c.fullX) return iso;
+      if (!v.fullX) {
+        for (const shift of [-W0, 0, W0]) {
+          if (v.x0 + shift >= c.x0 && v.x1 + shift <= c.x1) return iso;
+        }
+      }
+    }
+  }
+  const region = regionFor(0.2);
+
   let px, ch, lo, hi;
   if (f.ens) {
     px = f.ens;
@@ -573,67 +747,41 @@ function intermediateIsobars(f) {
     px = f.wind; ch = 3;
     lo = g.pLo != null ? g.pLo : 870; hi = g.pHi != null ? g.pHi : 1080;
   }
-  if (!px || !Number.isFinite(lo) || !Number.isFinite(hi)) return (iso.intermediate = []);
+  if (!px || !Number.isFinite(lo) || !Number.isFinite(hi)) { iso.lines = []; iso.hl = []; return iso; }
   const regional = g.global === false, wrap = !regional;
-  const sx = Math.max(1, Math.round((regional ? 0.16 : 1) / g.dlon));
-  const sy = Math.max(1, Math.round((regional ? 0.12 : 1) / g.dlat));
-  const W = regional ? Math.ceil(W0 / sx) : Math.floor(W0 / sx);
-  const H = Math.ceil(H0 / sy);
-  let z = new Float32Array(W * H).fill(NaN);
-  const scale = (hi - lo) / 255;
-  for (let j = 0; j < H; j++) {
-    const y = j * sy;
-    for (let i = 0; i < W; i++) {
-      const o = (y * W0 + i * sx) * 4;
-      if (g.masked && f.wind && !f.wind[o + 3]) continue;
-      z[j * W + i] = lo + px[o + ch] * scale;
-    }
-  }
-
-  // Separable smoothing removes 8-bit quantization noise without crossing regional boundaries.
-  const radius = regional ? 2 : 1;
-  function smooth(src, horizontal) {
-    const dst = new Float32Array(src.length);
-    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-      const k = j * W + i;
-      if (src[k] !== src[k]) { dst[k] = NaN; continue; }
-      let sum = 0, weight = 0;
-      for (let d = -radius; d <= radius; d++) {
-        let x = horizontal ? i + d : i, y = horizontal ? j : j + d;
-        if (horizontal) {
-          if (wrap) x = (x + W) % W;
-          else x = x < 0 ? 0 : x >= W ? W - 1 : x;
-        } else y = y < 0 ? 0 : y >= H ? H - 1 : y;
-        const v = src[y * W + x];
-        if (v !== v) continue;
-        const w = radius + 1 - Math.abs(d);
-        sum += v * w; weight += w;
-      }
-      dst[k] = sum / weight;
-    }
-    return dst;
-  }
-  for (let pass = 0; pass < 2; pass++) { z = smooth(z, true); z = smooth(z, false); }
+  const sx = 1, sy = 1;
+  const W = W0, H = H0;
+  const z = pressureGrid(f, ch);
+  if (queuePressureWorker(f, iso, ch)) return iso;
 
   const dlon = g.dlon * sx, dlat = g.dlat * sy;
   const groups = new Map();
   const cols = wrap ? W : W - 1;
+  const ranges = [];
+  if (region.x1 < W) ranges.push([region.x0, region.x1]);
+  else {
+    ranges.push([region.x0, W - 1]);
+    ranges.push([0, region.x1 - W]);
+  }
   // Edge ids: horizontal and vertical edges of the contour grid.
   function edgeId(i, j, vertical) {
     if (wrap && i === W) i = 0;
     return (j * W + i) * 2 + vertical;
   }
-  for (let j = 0; j < H - 1; j++) {
+  for (let j = region.y0; j <= region.y1; j++) {
     const lat0 = g.lat0 - j * dlat, lat1 = lat0 - dlat;
     if (!regional && (lat0 < -85 || lat1 > 85)) continue;
-    for (let i = 0; i < cols; i++) {
-      const i1 = wrap ? (i + 1) % W : i + 1;
-      const a = z[j * W + i], b = z[j * W + i1], c = z[(j + 1) * W + i1], d = z[(j + 1) * W + i];
+   for (let ri = 0; ri < ranges.length; ri++) {
+    const range = ranges[ri];
+    for (let i = range[0]; i <= range[1]; i++) {
+      const i1 = i + 1 === W && wrap ? 0 : i + 1;
+      const k0 = j * W;
+      const a = z[k0 + i], b = z[k0 + i1], c = z[k0 + W + i1], d = z[k0 + W + i];
       if (a !== a || b !== b || c !== c || d !== d) continue;
       const mn = Math.min(a, b, c, d), mx = Math.max(a, b, c, d);
-      let lev = Math.floor((mn - 2) / 4) * 4 + 2;
-      if (lev <= mn) lev += 4;
-      for (; lev <= mx; lev += 4) {
+      let lev = Math.floor(mn / 2) * 2 + 2;
+      if (lev > mx) continue;
+      for (; lev <= mx; lev += 2) {
         const code = (a >= lev ? 8 : 0) | (b >= lev ? 4 : 0) | (c >= lev ? 2 : 0) | (d >= lev ? 1 : 0);
         if (code === 0 || code === 15) continue;
         let gr = groups.get(lev);
@@ -645,11 +793,11 @@ function intermediateIsobars(f) {
           if (e === 0 || e === 2) {
             const yy = e === 0 ? j : j + 1, v0 = e === 0 ? a : d, v1 = e === 0 ? b : c;
             x = i + (lev - v0) / (v1 - v0); y = yy;
-            id = edgeId(i, yy, 0) * 128;
+            id = edgeId(i, yy, 0);
           } else {
             const xx = e === 3 ? i : i + 1, v0 = e === 3 ? a : b, v1 = e === 3 ? d : c;
             x = xx; y = j + (lev - v0) / (v1 - v0);
-            id = edgeId(xx, j, 1) * 128;
+            id = edgeId(xx, j, 1);
           }
           // At an exact corner, adjacent edges of the same level can share a point.
           x = g.lon0 + x * dlon; y = g.lat0 - y * dlat;
@@ -680,6 +828,7 @@ function intermediateIsobars(f) {
         }
       }
     }
+   }
   }
 
   const out = [];
@@ -725,8 +874,7 @@ function intermediateIsobars(f) {
         if (pts[q + 1] < y0) y0 = pts[q + 1]; if (pts[q + 1] > y1) y1 = pts[q + 1];
       }
       // Drop tiny closed specks caused by noise.
-      if (pts.length <= 8 && x1 - x0 < dlon * 1.5 && y1 - y0 < dlat * 1.5) return;
-      out.push({ v, pts: new Float32Array(pts), bb: [x0, y0, x1, y1], minor: true });
+      out.push({ v, pts: new Float32Array(pts), bb: [x0, y0, x1, y1], minor: v % 4 !== 0 });
     };
     for (let k = 0; k < n; k++) {
       if (used[k]) continue;
@@ -736,8 +884,168 @@ function intermediateIsobars(f) {
     }
     for (let k = 0; k < n; k++) if (!used[k]) build(k, 0);
   }
-  iso.intermediate = out;
-  return out;
+  // Move each stored centre to the corresponding extremum of the displayed field.
+  const hl = [], usedCentres = new Set();
+  if (!iso.centreSeeds) iso.centreSeeds = iso.hl || [];
+  for (const centre of iso.centreSeeds) {
+    let i = Math.round((centre.lon - g.lon0) / g.dlon);
+    let j = Math.round((g.lat0 - centre.lat) / g.dlat);
+    if (wrap) i = (i % W + W) % W;
+    if (i < 0 || i >= W || j < 0 || j >= H) continue;
+    let k = j * W + i;
+    if (!Number.isFinite(z[k])) {
+      let best = Infinity;
+      const radius = Math.max(2, Math.ceil(1 / Math.max(g.dlon, g.dlat)));
+      for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
+        const y = j + dy; let x = i + dx;
+        if (wrap) x = (x + W) % W;
+        if (x < 0 || x >= W || y < 0 || y >= H) continue;
+        const q = y * W + x, dist = dx * dx + dy * dy;
+        if (Number.isFinite(z[q]) && dist < best) { best = dist; k = q; }
+      }
+      if (!Number.isFinite(z[k])) continue;
+    }
+    const sign = centre.t === 'L' ? -1 : 1;
+    // Follow the pressure gradient; allow crossing small flat areas caused by 8-bit storage.
+    const visited = new Set([k]);
+    let queue = [k], head = 0;
+    while (head < queue.length) {
+      k = queue[head++];
+      // Restarting on every improvement keeps the search linear along a slope.
+      const y = Math.floor(k / W), x = k - y * W;
+      let improved = -1, bestVal = sign * z[k];
+      const flat = [];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        let xx = x + dx, yy = y + dy;
+        if (wrap) xx = (xx + W) % W;
+        if (xx < 0 || xx >= W || yy < 0 || yy >= H) continue;
+        const q = yy * W + xx;
+        if (!Number.isFinite(z[q])) continue;
+        const v = sign * z[q];
+        if (v > bestVal) { bestVal = v; improved = q; }
+        else if (v === bestVal && !visited.has(q)) flat.push(q);
+      }
+      if (improved >= 0) {
+        visited.add(improved); queue = [improved]; head = 0;
+      } else {
+        for (const q of flat) if (!visited.has(q)) { visited.add(q); queue.push(q); }
+        if (head >= queue.length || queue.length > 2000) break;
+      }
+    }
+    if (usedCentres.has(k)) continue;
+    usedCentres.add(k);
+    const y = Math.floor(k / W), x = k - y * W;
+    hl.push({ t: centre.t, v: Math.round(z[k]), lat: g.lat0 - y * g.dlat, lon: g.lon0 + x * g.dlon });
+  }
+
+  iso.lines = out;
+  iso.hl = hl;
+  iso.pressureLines = true;
+  iso.region = region;
+  return iso;
+}
+
+// Generate contours off the main thread so changing hours and moving the map stay responsive.
+let pressureWorker = null, pressureWorkerFailed = false, pressureJobId = 0;
+let activePressureJob = null, waitingPressureJob = null;
+
+function pressureFallback(job) {
+  if (!job) return;
+  job.iso.pending = false;
+  job.f.forceSync = true;
+  try { pressureIsobars(job.f); } finally { job.f.forceSync = false; }
+  if (field === job.f) drawIsobars();
+}
+function disablePressureWorker() {
+  pressureWorkerFailed = true;
+  if (pressureWorker) pressureWorker.terminate();
+  pressureWorker = null;
+  const jobs = [activePressureJob, waitingPressureJob];
+  activePressureJob = waitingPressureJob = null;
+  jobs.filter(Boolean).forEach(j => { j.iso.pending = false; });
+  // Only recompute the visible field; other cached fields will generate when shown.
+  const current = jobs.find(j => j && j.f === field && j.iso === field.iso);
+  if (current) pressureFallback(current);
+}
+function sendPressureJob(job) {
+  activePressureJob = job;
+  const f = job.f, iso = job.iso, g = f.grid || meta, b = map.getBounds();
+  const z = pressureGrid(f, job.ch);
+  if (!z) {
+    activePressureJob = null; iso.pending = false; return;
+  }
+  const copy = z.slice();
+  const grid = { global: g.global, lon0: g.lon0, lat0: g.lat0, dlon: g.dlon, dlat: g.dlat };
+  try {
+    pressureWorker.postMessage({ id: job.id, w: f.w, h: f.h, grid, z: copy, seeds: iso.centreSeeds,
+      bounds: [b.getWest(), b.getEast(), b.getNorth(), b.getSouth()] }, [copy.buffer]);
+  } catch (e) { disablePressureWorker(); }
+}
+function queuePressureWorker(f, iso, ch) {
+  if (pressureWorkerFailed || f.forceSync || typeof Worker === 'undefined') return false;
+  if (!iso.centreSeeds) iso.centreSeeds = iso.hl || [];
+  if (iso.pending) return true;
+  try {
+    if (!pressureWorker) {
+      const source = [
+        'let map, meta, currentZ;',
+        'const pressureGrid = () => currentZ;',
+        'const queuePressureWorker = () => false;',
+        pressureIsobars.toString(),
+        "self.onmessage = e => {",
+        " const d = e.data, b = d.bounds;",
+        " map = { getBounds: () => ({ getWest: () => b[0], getEast: () => b[1], getNorth: () => b[2], getSouth: () => b[3] }) };",
+        " currentZ = d.z;",
+        " try {",
+        "   const f = { key: 'worker', w: d.w, h: d.h, grid: d.grid, st: { pMin: 0, pMax: 1 }, met: true, iso: { hl: d.seeds, centreSeeds: d.seeds } };",
+        "   const out = pressureIsobars(f);",
+        "   self.postMessage({ id: d.id, lines: out.lines, hl: out.hl, region: out.region }, out.lines.map(l => l.pts.buffer));",
+        " } catch (err) { self.postMessage({ id: d.id, error: String(err) }); }",
+        "};"
+      ].join('\n');
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      pressureWorker = new Worker(url);
+      URL.revokeObjectURL(url);
+      pressureWorker.onmessage = e => {
+        const d = e.data, job = activePressureJob;
+        if (!job || job.id !== d.id) return;
+        activePressureJob = null;
+        job.iso.pending = false;
+        if (d.error) { disablePressureWorker(); }
+        else {
+          job.iso.lines = d.lines; job.iso.hl = d.hl; job.iso.region = d.region;
+          job.iso.pressureLines = true;
+        }
+        const next = waitingPressureJob; waitingPressureJob = null;
+        if (next && pressureWorker) sendPressureJob(next);
+        if (field && (field === job.f || (next && field === next.f))) drawIsobars();
+      };
+      pressureWorker.onerror = e => { e.preventDefault(); disablePressureWorker(); };
+    }
+  } catch (e) {
+    disablePressureWorker();
+    return false;
+  }
+  if (!iso.pressureLines) { iso.lines = []; iso.hl = []; }
+  const job = { id: ++pressureJobId, f, iso, ch };
+  iso.pending = true;
+  if (!activePressureJob) sendPressureJob(job);
+  else {
+    if (waitingPressureJob) waitingPressureJob.iso.pending = false;
+    waitingPressureJob = job;
+  }
+  return true;
+}
+function finishPressureIsobars() {
+  if (!field || !field.iso || !isoOn() || stale()) return;
+  const iso = field.iso;
+  if (iso.pending || !iso.pressureLines) {
+    // Make the saved image complete even if the background calculation is still running.
+    field.forceSync = true;
+    iso.pressureLines = false;
+    try { pressureIsobars(field); } finally { field.forceSync = false; }
+  }
 }
 
 // ---------- isobars (MSL pressure every 2 hPa) + H/L ----------
@@ -788,7 +1096,7 @@ function drawIsobars() {
       }
     }
   };
-  for (const l of intermediateIsobars(field)) render(l);
+  pressureIsobars(field);
   for (const l of field.iso.lines) render(l);
   const styles = [
     ['rgba(15,15,20,0.30)', 1.8, 'rgba(255,255,255,0.65)', 0.7],
@@ -1151,8 +1459,26 @@ function showTip(e) {
   else tip.innerHTML = rows.map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join('');
   tip.style.display = 'grid';
   const x = e.containerPoint.x + 14, y = e.containerPoint.y + 14, sz = map.getSize();
-  tip.style.left = Math.max(4, Math.min(x, sz.x - tip.offsetWidth - 6)) + 'px';
-  tip.style.top = Math.max(4, Math.min(y, sz.y - tip.offsetHeight - 6)) + 'px';
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  const clampX = v => Math.max(4, Math.min(v, sz.x - tw - 6));
+  const clampY = v => Math.max(4, Math.min(v, sz.y - th - 6));
+  const cx = e.containerPoint.x, cy = e.containerPoint.y;
+  const candidates = [[x, y], [cx - tw - 14, y], [x, cy - th - 14], [cx - tw - 14, cy - th - 14]];
+  const obstacles = ['#panel', '#recCard', '#legend', '#amsBtn', '#amsBody', '#linesBody', '#drawBar', '#topbar', '.leaflet-control-attribution']
+    .map(q => document.querySelector(q)).filter(Boolean).map(o => o.getBoundingClientRect()).filter(r => r.width && r.height);
+  const free = ([tx, ty]) => {
+    tx = clampX(tx); ty = clampY(ty);
+    return obstacles.every(r => tx + tw <= r.left || tx >= r.right || ty + th <= r.top || ty >= r.bottom);
+  };
+  let chosen = candidates.find(free);
+  if (!chosen) {
+    for (const r of obstacles) {
+      candidates.push([x, r.top - th - 6], [x, r.bottom + 6], [r.left - tw - 6, y], [r.right + 6, y]);
+    }
+    chosen = candidates.find(free) || candidates[0];
+  }
+  tip.style.left = clampX(chosen[0]) + 'px';
+  tip.style.top = clampY(chosen[1]) + 'px';
 }
 map.on('mousemove', showTip);
 map.on('mouseout', () => tip.style.display = 'none');
@@ -1471,9 +1797,13 @@ function drawLegend() {
     thr.forEach((t, k) => { ctx.fillStyle = `rgb(${PCOL[k].join(',')})`; ctx.fillRect(k * bw, 0, bw - 1, c.height); if (k % 2 === 0) tick(k * bw + 2, t); });
     $('legendTitle').textContent = 'Precipitation, ' + (per === 'total' ? 'total since run start' : per + ' h total') + ' (' + settings.precipUnit + ')';
   }
+  if (window.fitLegendTicks) window.fitLegendTicks();
 }
 (function barbKey() {
   const b = $('barbKey'), bc = b.getContext('2d');
+  // Crop the empty space above the symbols and draw at twice the resolution.
+  b.width = 520; b.height = 56;
+  bc.setTransform(2, 0, 0, 2, 0, -40);
   bc.strokeStyle = bc.fillStyle = '#fff'; bc.lineWidth = 1.3; bc.font = '10px sans-serif'; bc.textAlign = 'center';
   [[5, 'half 5'], [10, 'full 10'], [25, '25'], [50, 'pennant 50'], [65, '65']].forEach(([kt, lab], i) => {
     const x = 22 + i * 52, ms = kt / MS2KT;
@@ -1774,12 +2104,150 @@ fetch(DATA_BASE + 'index.json', { cache: 'no-cache' }).then(r => r.json()).then(
   await setModel(want, null);
   loop();
 });
-window._app = { map, settings, dark, hoverUI, pins: pinCtl,
+window._app = { finishPressureIsobars, drawIsobars, map, settings, dark, hoverUI, pins: pinCtl,
   get basemapCredit() { return map.hasLayer(sat) ? 'Esri, Maxar, Earthstar Geographics' : 'Esri, HERE, Garmin, © OpenStreetMap contributors'; },
   get modelName() { return isEnsMember() ? 'ECMWF ENS · member ' + memberNum() : (MODEL ? MODEL.name : 'ECMWF'); },
   get modelKey() { return MODEL ? MODEL.key : 'ifs'; },
   get isoOn() { return isoOn(); },
   get dataCredit() { return minfo().credit; } };   // shared with draw.js
+
+// ---------- responsive placement of map overlays ----------
+(function overlayLayout() {
+  const legend = $('legend'), panel = $('panel'), ams = $('ams'), draw = $('drawBar');
+  const attr = document.querySelector('.leaflet-control-attribution');
+  const ticks = $('legendTicks');
+  let queued = false;
+  const visible = e => {
+    if (!e || e.hidden) return false;
+    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden';
+  };
+  const set = (e, name, value) => {
+    const v = Math.ceil(value) + 'px';
+    if (e.style.getPropertyValue(name) !== v) e.style.setProperty(name, v);
+  };
+  const horizontal = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > -6;
+
+  window.fitLegendTicks = function () {
+    if (!visible(legend)) return;
+    const spans = [...ticks.children];
+    const hidden = new Set();
+    const boxes = spans.map((s, i) => {
+      const range = document.createRange(); range.selectNodeContents(s);
+      return { s, i, r: range.getBoundingClientRect() };
+    });
+    const keep = [];
+    // Keep both ends of the scale, then as many evenly distributed labels as possible.
+    const order = [];
+    if (boxes.length) order.push(boxes[0]);
+    if (boxes.length > 1) order.push(boxes[boxes.length - 1]);
+    for (const b of boxes.slice(1, -1)) order.push(b);
+    // Prefer dropping a neighbour of the final endpoint only if necessary.
+    for (const b of order) {
+      const clash = keep.some(a =>
+        Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > -3 &&
+        Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) > 2);
+      if (clash) hidden.add(b.s);
+      else keep.push(b);
+    }
+    spans.forEach(s => { const v = hidden.has(s) ? 'hidden' : ''; if (s.style.visibility !== v) s.style.visibility = v; });
+  };
+
+  function layout() {
+    queued = false;
+    const H = window.innerHeight, narrow = window.innerWidth <= 760;
+    const recording = document.body.classList.contains('recording');
+    const gap = 8;
+    const ar = visible(attr) ? attr.getBoundingClientRect() : null;
+    const base = Math.max(narrow ? 8 : 12, ar ? H - ar.top + 6 : 0);
+
+    document.body.style.setProperty('--layout-bottom', Math.ceil(base) + 'px');
+    // Reset the recording timeline before deciding whether it fits beside the legend.
+    if (recording && !narrow) {
+      panel.style.removeProperty('left');
+      panel.style.removeProperty('transform');
+      panel.style.removeProperty('width');
+    } else {
+      panel.style.removeProperty('left');
+      panel.style.removeProperty('transform');
+      panel.style.removeProperty('width');
+    }
+
+    let amsBottom = base;
+    ams.classList.add('layout-positioned');
+    set(ams, '--layout-ams-bottom', amsBottom);
+
+    let lb = base;
+    if (recording && visible(panel) && visible(legend)) {
+      const pr = panel.getBoundingClientRect(), lr = legend.getBoundingClientRect();
+      if (horizontal(pr, lr)) {
+        const left = 12, right = lr.left - 12, available = right - left;
+        if (!narrow && available >= 300) {
+          const w = Math.min(pr.width, available);
+          panel.style.left = Math.round(left + (available - w) / 2) + 'px';
+          panel.style.transform = 'none';
+          panel.style.width = Math.floor(w) + 'px';
+        } else {
+          lb = H - pr.top + gap;
+        }
+      }
+    }
+    if (!recording && visible(ams)) {
+      const obstacles = [$('amsBtn'), $('amsBody'), $('linesBody')].filter(visible);
+      if (visible(legend)) {
+        const lr = legend.getBoundingClientRect();
+        const lh = lr.height;
+        // Stack the legend above any left-hand control that would collide with it.
+        for (let pass = 0; pass < 3; pass++) {
+          for (const o of obstacles) {
+            const r = o.getBoundingClientRect();
+            const top = H - lb - lh, bottom = H - lb;
+            if (horizontal(lr, r) && Math.min(bottom, r.bottom) > Math.max(top, r.top) - gap) {
+              lb = H - r.top + gap;
+            }
+          }
+        }
+      }
+      const btn = $('amsBtn').getBoundingClientRect();
+      draw.classList.add('layout-positioned');
+      set(draw, '--layout-draw-bottom', H - btn.top + gap);
+    }
+
+    legend.classList.add('layout-positioned');
+    set(legend, '--layout-legend-bottom', lb);
+
+    if (!recording && visible(panel)) {
+      const pr = panel.getBoundingClientRect();
+      let limit = H - base;
+      const obstacles = [legend, $('amsBtn'), $('amsBody'), $('linesBody'), draw, attr].filter(visible);
+      for (const o of obstacles) {
+        const r = o.getBoundingClientRect();
+        if (horizontal(pr, r) && r.top > pr.top + 60) limit = Math.min(limit, r.top - gap);
+      }
+      if (!panel.classList.contains('layout-limited')) panel.classList.add('layout-limited');
+      set(panel, '--layout-panel-height', Math.max(100, Math.floor(limit - pr.top)));
+    } else {
+      if (panel.classList.contains('layout-limited')) panel.classList.remove('layout-limited');
+    }
+    window.fitLegendTicks();
+  }
+  function schedule() {
+    if (!queued) { queued = true; requestAnimationFrame(layout); }
+  }
+  window.addEventListener('resize', schedule);
+  window.addEventListener('orientationchange', schedule);
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(schedule);
+    [legend, panel, ams, draw, attr, $('recCard')].filter(Boolean).forEach(e => ro.observe(e));
+  }
+  new MutationObserver(schedule).observe(document.body, { attributes: true, subtree: true, attributeFilter: ['class', 'hidden'], childList: false });
+  // Observe legend visibility and redraws without reacting to animated map elements.
+  new MutationObserver(schedule).observe(legend, { attributes: true, childList: true, subtree: true });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule);
+  layout();
+})();
+
+
 window._windDebug = { map, sample, sampleGust, sampleTemp, samplePres, samplePcp, sampleRefl, settings, openRun, setEnsView, setEnsMember, pins: pinCtl,
   get stepIdx() { return stepIdx; }, get field() { return field; }, get meta() { return meta; }, get index() { return INDEX; }, get model() { return MODEL; }, setModel };
 })();
