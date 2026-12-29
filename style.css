@@ -580,5 +580,5 @@ body #legend.msl-legend #barbKey{margin-left:8px;margin-right:8px}
 
 /* Keep the temporary recording hint clear of the title card on narrow screens. */
 @media (max-width:1400px){
- #recToast{top:auto;bottom:calc(var(--layout-bottom,26px) + 62px)}
+ #recToast{top:145px;bottom:auto}
 }
